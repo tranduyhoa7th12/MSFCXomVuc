@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ma Sói Online</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: #12141c; color: #e8e8ee; height: 100dvh; display: flex; flex-direction: column; }
+  body.night { background: #070a16; }
+  input, button { font: inherit; border-radius: 8px; border: 1px solid #3a3f55; padding: 8px 12px; background: #1d2130; color: inherit; }
+  button { cursor: pointer; background: #343b58; }
+  button:hover { background: #46507a; }
+  button:disabled, input:disabled { opacity: .5; cursor: default; }
+  [hidden] { display: none !important; }
+  #login { margin: auto; width: min(320px, 90vw); display: flex; flex-direction: column; gap: 10px; text-align: center; }
+  #game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  header { padding: 8px 12px; border-bottom: 1px solid #2a2e40; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  header .right { margin-left: auto; display: flex; gap: 8px; }
+  main { flex: 1; min-height: 0; display: flex; }
+  aside { width: 250px; border-right: 1px solid #2a2e40; overflow-y: auto; padding: 8px; }
+  .player { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 8px; margin-bottom: 4px; background: #1d2130; }
+  .player.dead .name { text-decoration: line-through; opacity: .5; }
+  .player.chosen { outline: 2px solid #f0b43c; }
+  .player .info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .player small { display: block; opacity: .65; }
+  .player button { padding: 3px 8px; font-size: 13px; }
+  #actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; position: sticky; bottom: -8px; background: #12141c; }
+  body.night #actions { background: #070a16; }
+  #chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #log { flex: 1; overflow-y: auto; padding: 10px 12px; overflow-wrap: anywhere; }
+  .msg { margin-bottom: 4px; }
+  .msg b { color: #8fb4ff; }
+  .system { color: #f0d28a; }
+  .private { color: #8fe3b0; }
+  .wolf, .wolf b { color: #ff8a8a; }
+  .dead-msg, .dead-msg b { color: #9a9db0; }
+  form#say { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #2a2e40; }
+  form#say input { flex: 1; min-width: 0; }
+  #toast { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #a33a3a; padding: 8px 14px; border-radius: 8px; }
+  @media (max-width: 600px) {
+    main { flex-direction: column; }
+    aside { width: auto; max-height: 42%; border-right: 0; border-bottom: 1px solid #2a2e40; }
+    #chat { min-height: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="toast" hidden></div>
+
+<div id="login">
+  <h1>🐺 Ma Sói Online</h1>
+  <input id="name" placeholder="Tên của bạn" maxlength="16">
+  <button id="create">Tạo phòng mới</button>
+  <input id="code" placeholder="Mã phòng (4 chữ)" maxlength="4">
+  <button id="join">Vào phòng</button>
+</div>
+
+<div id="game" hidden>
+  <header>
+    <span>Phòng <b id="roomCode"></b></span>
+    <span id="phase"></span>
+    <span id="role"></span>
+    <span class="right">
+      <button id="start" hidden>Bắt đầu</button>
+      <button id="again" hidden>Ván mới</button>
+      <button id="invite" hidden>Chép link mời</button>
+      <button id="leave" hidden>Rời phòng</button>
+    </span>
+  </header>
+  <main>
+    <aside><div id="players"></div><div id="actions"></div></aside>
+    <section id="chat">
+      <div id="log"></div>
+      <form id="say">
+        <input id="text" maxlength="300" autocomplete="off">
+        <button id="sendBtn">Gửi</button>
+      </form>
+    </section>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+// sessionStorage: tải lại trang vẫn giữ chỗ, mỗi tab là một người (tiện test).
+let token = sessionStorage.getItem('masoi');
+let source, state, deadline, lastMsg = 0;
+
+const PHASES = { lobby: 'Phòng chờ', night: '🌙 Đêm', witch: '🌙 Đêm', day: '☀️ Thảo luận', vote: '🗳️ Bỏ phiếu', hunter: '🏹 Thợ săn bắn', over: 'Kết thúc' };
+
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => $('toast').hidden = true, 2500);
+}
+
+async function post(url, data) {
+  try {
+    const res = await fetch(url, { method: 'POST', body: JSON.stringify(data) });
+    const out = await res.json();
+    if (!res.ok) { toast(out.error); return null; }
+    return out;
+  } catch {
+    toast('Không kết nối được máy chủ.');
+    return null;
+  }
+}
+const cmd = (type, extra = {}) => post('/cmd', { token, type, ...extra });
+
+async function enter(code) {
+  const out = await post('/join', { name: $('name').value, code });
+  if (!out) return;
+  token = out.token;
+  sessionStorage.setItem('masoi', token);
+  connect();
+}
+
+function connect() {
+  lastMsg = 0;
+  $('log').replaceChildren();
+  source = new EventSource('/events?token=' + encodeURIComponent(token));
+  source.onmessage = e => render(JSON.parse(e.data));
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) logout();
+    else toast('Mất kết nối, đang thử lại…');
+  };
+}
+
+function logout() {
+  source?.close();
+  sessionStorage.removeItem('masoi');
+  token = state = deadline = null;
+  $('game').hidden = true;
+  $('login').hidden = false;
+  document.body.className = '';
+}
+
+// Luôn dùng textContent cho dữ liệu người chơi nhập để tránh chèn mã (XSS).
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function button(label, onClick) {
+  const b = el('button', '', label);
+  b.onclick = onClick;
+  return b;
+}
+
+function render(s) {
+  state = s;
+  $('login').hidden = true;
+  $('game').hidden = false;
+  document.body.className = ['night', 'witch'].includes(s.phase) ? 'night' : '';
+  deadline = s.secondsLeft == null ? null : Date.now() + s.secondsLeft * 1000;
+  $('roomCode').textContent = s.code;
+  tick();
+  $('role').textContent = s.you.role ? `Vai: ${s.you.role}${s.you.alive ? '' : ' (đã chết)'}` : '';
+
+  const idle = s.phase === 'lobby' || s.phase === 'over';
+  $('start').hidden = !(s.phase === 'lobby' && s.you.host);
+  $('start').disabled = s.players.length < s.minPlayers;
+  $('start').textContent = `Bắt đầu (${s.players.length}/${s.minPlayers})`;
+  $('again').hidden = !(s.phase === 'over' && s.you.host);
+  $('invite').hidden = s.phase !== 'lobby';
+  $('leave').hidden = !idle;
+
+  $('players').replaceChildren(...s.players.map(p => {
+    const chosen = s.actions.some(a => a.chosen === p.id);
+    const row = el('div', `player${p.alive ? '' : ' dead'}${chosen ? ' chosen' : ''}`);
+    const info = el('div', 'info');
+    info.append(el('span', 'name', `${p.host ? '👑 ' : ''}${p.name}${p.id === s.you.id ? ' (bạn)' : ''}`));
+    const note = [p.role, p.votes ? `${p.votes} phiếu` : '', p.online ? '' : 'mất kết nối'].filter(Boolean).join(' · ');
+    if (note) info.append(el('small', '', note));
+    row.append(info);
+    for (const a of s.actions) {
+      if (a.targets?.includes(p.id)) row.append(button(a.label, () => cmd(a.type, { target: p.id })));
+    }
+    return row;
+  }));
+
+  const extra = [];
+  for (const a of s.actions) {
+    if (!a.targets) extra.push(button(a.label, () => cmd(a.type)));
+    else if (a.skip) extra.push(button(a.chosen === 'skip' ? `✓ ${a.skip}` : a.skip, () => cmd(a.type, { target: 'skip' })));
+  }
+  $('actions').replaceChildren(...extra);
+
+  // Chỉ thêm tin mới; ván mới (phòng chờ trống tin) thì xóa khung chat.
+  if (!s.messages.length) $('log').replaceChildren();
+  const log = $('log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  for (const m of s.messages) {
+    if (m.n <= lastMsg) continue;
+    lastMsg = m.n;
+    const line = el('div', 'msg ' + (m.kind === 'dead' ? 'dead-msg' : m.kind));
+    if (m.from) {
+      const tag = m.kind === 'wolf' ? '[Sói] ' : m.kind === 'dead' ? '[Hồn ma] ' : '';
+      line.append(el('b', '', `${tag}${m.from}: `));
+    }
+    line.append(m.text);
+    log.append(line);
+  }
+  if (atBottom) log.scrollTop = log.scrollHeight;
+
+  const ch = s.you.channel;
+  $('text').disabled = $('sendBtn').disabled = !ch;
+  $('text').placeholder = !ch ? 'Bạn đang ngủ…' : ch === 'wolf' ? 'Nói riêng với bầy sói…' : ch === 'dead' ? 'Nói với người đã chết…' : 'Nhập tin nhắn…';
+}
+
+function tick() {
+  if (!state) return;
+  const left = deadline ? ` ${state.day} · còn ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))}s` : '';
+  // Đêm của Phù thủy hiển thị giống đêm thường; người khác không thấy đồng hồ để khỏi đoán vai.
+  const hide = state.phase === 'witch' && !state.actions.length;
+  $('phase').textContent = PHASES[state.phase] + (hide ? ` ${state.day}` : left);
+}
+setInterval(tick, 500);
+
+$('create').onclick = () => enter('');
+$('join').onclick = () => $('code').value.trim() ? enter($('code').value) : toast('Hãy nhập mã phòng.');
+$('start').onclick = () => cmd('start');
+$('again').onclick = () => cmd('again');
+$('leave').onclick = async () => { if (await cmd('leave')) logout(); };
+$('invite').onclick = async () => {
+  const link = `${location.origin}/?room=${state.code}`;
+  try { await navigator.clipboard.writeText(link); toast('Đã chép link mời.'); }
+  catch { prompt('Gửi link này cho bạn bè:', link); }
+};
+$('say').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('text').value;
+  if (text.trim() && await cmd('chat', { text })) $('text').value = '';
+};
+
+$('code').value = new URLSearchParams(location.search).get('room') || '';
+if (token) connect();
+</script>
+</body>
+</html>
