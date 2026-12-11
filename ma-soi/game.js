@@ -45,6 +45,7 @@ class Room {
     this.hostId = null;
     this.messages = [];
     this.msgSeq = 0;
+    this.gameNo = 0;
     this.timer = null;
     this.resetGame();
   }
@@ -55,6 +56,8 @@ class Room {
     this.day = 0;
     this.deadline = null;
     this.winner = null;
+    this.history = []; // diễn biến ván, chỉ gửi khi đã kết thúc
+    this.finalRoles = [];
     this.night = {};
     this.votes = {};
     this.ready = new Set();
@@ -70,6 +73,9 @@ class Room {
   aliveRole(role) { return this.alive().find(p => p.role === role); }
   wolves() { return this.alive().filter(p => p.role === 'wolf'); }
   names(ids) { return ids.map(id => this.get(id).name).join(', '); }
+
+  record(line) { this.history.at(-1)?.lines.push(line); }
+  section(title) { this.history.push({ title, lines: [] }); }
 
   // ---------- Người chơi ----------
   addPlayer(name, avatar) {
@@ -142,6 +148,7 @@ class Room {
     const n = this.players.length;
     if (n < MIN_PLAYERS) throw new Error(`Cần ít nhất ${MIN_PLAYERS} người đang online.`);
     this.resetGame();
+    this.gameNo++;
     this.messages = [];
     const roles = shuffle(ROLE_SETS[n]);
     this.players.forEach((p, i) => { p.role = roles[i]; });
@@ -153,6 +160,7 @@ class Room {
   startNight() {
     this.day++;
     this.night = { guards: {}, wolf: {}, seerDone: false, heal: false, poison: null };
+    this.section(`Đêm ${this.day}`);
     this.system(`🌙 Đêm ${this.day}. Cả làng đi ngủ.`);
     this.setPhase('night', this.startWitch);
   }
@@ -169,6 +177,8 @@ class Room {
     const top = this.topTargets(this.night.wolf);
     this.night.victim = top.length ? top[randomInt(top.length)] : null;
     this.lastGuarded = { ...this.night.guards };
+    for (const [g, t] of Object.entries(this.night.guards)) this.record(`Bảo vệ ${this.get(g).name} che ${this.get(t).name}`);
+    this.record(this.night.victim ? `Sói cắn ${this.get(this.night.victim).name}` : 'Sói không cắn ai');
 
     const witch = this.aliveRole('witch');
     const canAct = witch && (this.potions.heal || this.potions.poison);
@@ -183,6 +193,7 @@ class Room {
     if (poison) dead.add(poison);
     const ids = shuffle([...dead]);
     for (const id of ids) this.get(id).alive = false;
+    this.record(ids.length ? `Chết: ${this.names(ids)}` : 'Không ai chết');
     this.system(ids.length ? `☀️ Trời sáng. Đêm qua đã chết: ${this.names(ids)}.` : '☀️ Trời sáng. Đêm qua không ai chết.');
     this.afterDeaths(ids, poison, this.startDay);
   }
@@ -205,8 +216,10 @@ class Room {
     this.hunterId = null;
     if (targetId) {
       this.get(targetId).alive = false;
+      this.record(`Thợ săn ${hunter.name} bắn ${this.get(targetId).name}`);
       this.system(`💥 ${hunter.name} đã bắn ${this.get(targetId).name}.`);
     } else {
+      this.record(`Thợ săn ${hunter.name} không bắn ai`);
       this.system(`${hunter.name} không bắn ai.`);
     }
     if (!this.checkWin()) this.afterHunter.call(this);
@@ -214,6 +227,7 @@ class Room {
 
   startDay() {
     this.ready = new Set();
+    this.section(`Ngày ${this.day}`);
     this.system(`Ngày ${this.day}: mọi người thảo luận.`);
     this.setPhase('day', this.startVote);
   }
@@ -237,11 +251,14 @@ class Room {
     if (lines.length) this.system(`Phiếu: ${lines.join('; ')}.`);
     const top = this.topTargets(this.votes);
     if (top.length !== 1 || top[0] === 'skip') {
+      this.record('Không ai bị treo cổ');
       this.system('Không ai bị treo cổ.');
       this.startNight();
       return;
     }
     this.get(top[0]).alive = false;
+    const count = Object.values(this.votes).filter(t => t === top[0]).length;
+    this.record(`Treo cổ ${this.get(top[0]).name} (${count} phiếu)`);
     this.system(`⚰️ ${this.get(top[0]).name} bị treo cổ.`);
     this.afterDeaths([top[0]], null, this.startNight);
   }
@@ -255,6 +272,7 @@ class Room {
     this.phase = 'over';
     this.deadline = null;
     this.hunterId = null;
+    this.finalRoles = this.players.map(p => ({ name: p.name, role: ROLE_NAMES[p.role] }));
     this.system(this.winner === 'village' ? '🎉 Dân làng chiến thắng!' : '🐺 Ma Sói chiến thắng!');
     this.system(`Vai: ${this.players.map(p => `${p.name} (${ROLE_NAMES[p.role]})`).join(', ')}.`);
     return true;
@@ -328,6 +346,7 @@ class Room {
       case 'see': {
         this.night.seerDone = true;
         const isWolf = this.get(target).role === 'wolf';
+        this.record(`Tiên tri soi ${this.get(target).name}: ${isWolf ? 'là Sói' : 'không phải Sói'}`);
         this.system(`🔮 ${this.get(target).name} ${isWolf ? 'LÀ Ma Sói' : 'không phải Ma Sói'}.`, p.id);
         this.checkNightDone();
         break;
@@ -335,11 +354,13 @@ class Room {
       case 'heal':
         this.potions.heal = false;
         this.night.heal = true;
+        this.record(`Phù thủy cứu ${this.get(this.night.victim).name}`);
         this.system('Bạn đã dùng thuốc cứu.', p.id);
         break;
       case 'poison':
         this.potions.poison = false;
         this.night.poison = target;
+        this.record(`Phù thủy đầu độc ${this.get(target).name}`);
         this.system(`Bạn đã đầu độc ${this.get(target).name}.`, p.id);
         break;
       case 'witchDone':
@@ -358,6 +379,8 @@ class Room {
       day: this.day,
       secondsLeft: this.deadline && !(this.phase === 'witch' && !this.actions(p).length) ? Math.max(0, Math.round((this.deadline - Date.now()) / 1000)) : null,
       winner: this.winner,
+      gameNo: this.gameNo,
+      summary: over ? { history: this.history, roles: this.finalRoles } : null,
       minPlayers: MIN_PLAYERS,
       you: { id: p.id, role: p.role && ROLE_NAMES[p.role], alive: p.alive, host: p.id === this.hostId, channel: this.chatChannel(p) },
       players: this.players.map(x => ({
