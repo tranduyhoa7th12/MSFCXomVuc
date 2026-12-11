@@ -39,13 +39,13 @@ function newRoom() {
   return room;
 }
 
-function join({ name, code }) {
+function join({ name, code, avatar }) {
   name = String(name || '').trim().slice(0, 16);
   code = String(code || '').trim().toUpperCase();
   if (!name) throw new Error('Hãy nhập tên.');
   const room = code ? rooms.get(code) : newRoom();
   if (!room) throw new Error('Không tìm thấy phòng.');
-  const p = room.addPlayer(name);
+  const p = room.addPlayer(name, avatar);
   sessions.set(p.token, { room, id: p.id });
   broadcast(room);
   return { token: p.token };
@@ -117,7 +117,7 @@ function readJson(req) {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
-      if (body.length > 4000) { reject(new Error('Dữ liệu quá lớn.')); req.destroy(); }
+      if (body.length > 16000) { reject(new Error('Dữ liệu quá lớn.')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(JSON.parse(body) || {}); } catch { reject(new Error('Dữ liệu không hợp lệ.')); }

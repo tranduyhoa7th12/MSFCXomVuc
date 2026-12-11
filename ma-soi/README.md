@@ -9,6 +9,8 @@ PORT=8080 node server.js  # đổi cổng
 
 Thử một mình: mở 6 tab, mỗi tab đặt một tên.
 
+**Avt:** chọn con vật có sẵn hoặc bấm 📷 để tải ảnh (tự thu nhỏ còn 64×64). Chọn trước khi vào phòng.
+
 ## Chơi với bạn bè
 - **Cùng Wi-Fi:** bạn bè mở `http://<IP-máy-bạn>:3000`.
 - **Khác mạng:** đưa mã lên GitHub rồi tạo **Web Service** trên Render

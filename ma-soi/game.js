@@ -19,6 +19,15 @@ const ROLE_NAMES = {
   witch: 'Phù thủy', hunter: 'Thợ săn', villager: 'Dân làng',
 };
 
+const AVATARS = ['🐶', '🐱', '🦊', '🐼', '🐸', '🐵', '🐯', '🐰', '🐻', '🐨', '🦁', '🐮'];
+
+// Chỉ nhận biểu tượng có sẵn hoặc ảnh JPEG nhỏ do trình duyệt đã thu nhỏ.
+function cleanAvatar(a) {
+  if (AVATARS.includes(a)) return a;
+  if (typeof a === 'string' && a.length <= 12000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(a)) return a;
+  return AVATARS[randomInt(AVATARS.length)];
+}
+
 function shuffle(list) {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
@@ -63,13 +72,13 @@ class Room {
   names(ids) { return ids.map(id => this.get(id).name).join(', '); }
 
   // ---------- Người chơi ----------
-  addPlayer(name) {
+  addPlayer(name, avatar) {
     if (this.phase !== 'lobby') throw new Error('Phòng đang chơi, hãy đợi ván sau.');
     if (this.players.length >= MAX_PLAYERS) throw new Error('Phòng đã đủ người.');
     if (this.players.some(p => p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error('Tên này đã có người dùng.');
     }
-    const p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, role: null, alive: true, online: false };
+    const p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, avatar: cleanAvatar(avatar), role: null, alive: true, online: false };
     this.players.push(p);
     this.hostId ||= p.id;
     this.system(`${name} đã vào phòng.`);
@@ -354,6 +363,7 @@ class Room {
       players: this.players.map(x => ({
         id: x.id,
         name: x.name,
+        avatar: x.avatar,
         alive: x.alive,
         online: x.online,
         host: x.id === this.hostId,

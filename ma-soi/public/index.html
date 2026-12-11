@@ -14,6 +14,12 @@
   button:disabled, input:disabled { opacity: .5; cursor: default; }
   [hidden] { display: none !important; }
   #login { margin: auto; width: min(320px, 90vw); display: flex; flex-direction: column; gap: 10px; text-align: center; }
+  #picker { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  #picker button { width: 46px; height: 46px; padding: 0; font-size: 24px; display: grid; place-items: center; }
+  #picker button.on { outline: 3px solid #f0b43c; }
+  .avt { flex: none; width: 34px; height: 34px; border-radius: 50%; background: #2c3248; display: inline-grid; place-items: center; font-size: 20px; overflow: hidden; }
+  .avt img { width: 100%; height: 100%; object-fit: cover; }
+  .msg .avt { width: 22px; height: 22px; font-size: 14px; margin-right: 6px; vertical-align: middle; }
   #game { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { padding: 8px 12px; border-bottom: 1px solid #2a2e40; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
   header .right { margin-left: auto; display: flex; gap: 8px; }
@@ -38,11 +44,33 @@
   form#say { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #2a2e40; }
   form#say input { flex: 1; min-width: 0; }
   #toast { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #a33a3a; padding: 8px 14px; border-radius: 8px; }
-  @media (max-width: 600px) {
-    main { flex-direction: column; }
-    aside { width: auto; max-height: 42%; border-right: 0; border-bottom: 1px solid #2a2e40; }
-    #chat { min-height: 0; }
+  #hint { padding: 6px 12px; text-align: center; font-weight: 600; background: #1d2130; }
+  #hint:empty { display: none; }
+  #hint.turn { background: #f0b43c; color: #1b1405; }
+  #sheetHead, #bar, #shade { display: none; }
+  /* Điện thoại: danh sách người chơi thành bảng trượt từ dưới lên. */
+  @media (max-width: 700px), (max-height: 500px) {
+    header { font-size: 14px; }
+    #bar { display: flex; gap: 6px; padding: 6px 8px 0; }
+    #bar button { flex: 1; font-weight: 600; }
+    #bar button.turn { background: #f0b43c; color: #1b1405; animation: pulse 1.2s infinite alternate; }
+    aside { display: none; position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; width: auto; max-height: 80dvh; flex-direction: column; background: #171a26; border: 0; border-radius: 16px 16px 0 0; padding: 10px; }
+    aside.open { display: flex; }
+    aside.open ~ #chat #bar { visibility: hidden; }
+    #shade.open { display: block; position: fixed; inset: 0; z-index: 1; background: #0009; }
+    #sheetHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    #players { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 6px; overflow-y: auto; min-height: 0; padding: 2px; }
+    .player { flex-direction: column; text-align: center; margin: 0; padding: 8px 4px; border: 0; justify-content: flex-start; }
+    .player .info { flex: none; width: 100%; font-size: 13px; }
+    .player .avt { width: 44px; height: 44px; font-size: 26px; }
+    .player.dead .avt { filter: grayscale(1); opacity: .4; }
+    .player.selected { outline: 3px solid #fff; background: #46507a; }
+    .player.cant { opacity: .55; }
+    #actions { flex: none; position: static; background: none; }
+    #actions button { flex: 1; min-height: 44px; }
+    body.night #actions { background: none; }
   }
+  @keyframes pulse { to { filter: brightness(1.25); } }
 </style>
 </head>
 <body>
@@ -51,6 +79,8 @@
 <div id="login">
   <h1>🐺 Ma Sói Online</h1>
   <input id="name" placeholder="Tên của bạn" maxlength="16">
+  <div id="picker"></div>
+  <input id="photo" type="file" accept="image/*" hidden>
   <button id="create">Tạo phòng mới</button>
   <input id="code" placeholder="Mã phòng (4 chữ)" maxlength="4">
   <button id="join">Vào phòng</button>
@@ -68,10 +98,17 @@
       <button id="leave" hidden>Rời phòng</button>
     </span>
   </header>
+  <div id="hint"></div>
   <main>
-    <aside><div id="players"></div><div id="actions"></div></aside>
+    <div id="shade"></div>
+    <aside id="sheet">
+      <div id="sheetHead"><b>Người chơi</b><button id="closeSheet">✕ Đóng</button></div>
+      <div id="players"></div>
+      <div id="actions"></div>
+    </aside>
     <section id="chat">
       <div id="log"></div>
+      <div id="bar"><button id="sheetBtn"></button></div>
       <form id="say">
         <input id="text" maxlength="300" autocomplete="off">
         <button id="sendBtn">Gửi</button>
@@ -109,7 +146,7 @@ async function post(url, data) {
 const cmd = (type, extra = {}) => post('/cmd', { token, type, ...extra });
 
 async function enter(code) {
-  const out = await post('/join', { name: $('name').value, code });
+  const out = await post('/join', { name: $('name').value, code, avatar });
   if (!out) return;
   token = out.token;
   sessionStorage.setItem('masoi', token);
@@ -130,7 +167,8 @@ function connect() {
 function logout() {
   source?.close();
   sessionStorage.removeItem('masoi');
-  token = state = deadline = null;
+  token = state = deadline = turnKey = selected = null;
+  setSheet(false);
   $('game').hidden = true;
   $('login').hidden = false;
   document.body.className = '';
@@ -150,6 +188,145 @@ function button(label, onClick) {
   return b;
 }
 
+function avatarNode(a) {
+  const box = el('span', 'avt');
+  if (a.startsWith('data:image/jpeg;base64,')) {
+    const img = el('img');
+    img.src = a;
+    img.alt = '';
+    box.append(img);
+  } else box.textContent = a;
+  return box;
+}
+
+// ---------- Chọn avt ----------
+const ICONS = ['🐶', '🐱', '🦊', '🐼', '🐸', '🐵', '🐯', '🐰', '🐻', '🐨', '🦁', '🐮'];
+let avatar = ICONS[Math.floor(Math.random() * ICONS.length)];
+let photo = null;
+
+function drawPicker() {
+  const items = ICONS.map(icon => {
+    const b = button(icon, () => { avatar = icon; drawPicker(); });
+    if (avatar === icon) b.className = 'on';
+    return b;
+  });
+  const upload = button('📷', () => $('photo').click());
+  upload.title = 'Tải ảnh lên';
+  if (photo && avatar === photo) {
+    upload.replaceChildren(avatarNode(photo));
+    upload.className = 'on';
+  }
+  $('picker').replaceChildren(...items, upload);
+}
+
+// Cắt vuông và thu nhỏ còn 64x64 ngay trên máy người chơi trước khi gửi.
+$('photo').onchange = () => {
+  const file = $('photo').files[0];
+  $('photo').value = '';
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = el('canvas');
+    canvas.width = canvas.height = 64;
+    const side = Math.min(img.width, img.height);
+    canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 64, 64);
+    avatar = photo = canvas.toDataURL('image/jpeg', 0.8);
+    URL.revokeObjectURL(url);
+    drawPicker();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast('Không đọc được ảnh này.'); };
+  img.src = url;
+};
+
+// ---------- Danh sách người chơi ----------
+const phone = matchMedia('(max-width: 700px), (max-height: 500px)');
+const HINTS = { vote: 'Chọn người để treo cổ', bite: 'Chọn người để cắn', guard: 'Chọn người để bảo vệ', see: 'Chọn người để soi', shoot: 'Chọn người để bắn' };
+let selected = null, turnKey = null;
+
+// Còn việc phải làm (không tính nút "Sẵn sàng" lúc thảo luận).
+const myTurn = s => s.actions.some(a => a.type !== 'ready' && !a.chosen);
+
+function setSheet(open) {
+  $('sheet').classList.toggle('open', open);
+  $('shade').classList.toggle('open', open);
+}
+
+async function act(type, target) {
+  if (!await cmd(type, target ? { target } : {})) return;
+  selected = null;
+  // Phù thủy còn phải bấm "Xong", còn "Sẵn sàng" nằm ngoài bảng.
+  if (!['heal', 'poison'].includes(type)) setSheet(false);
+  drawPlayers();
+}
+
+function drawPlayers() {
+  const s = state;
+  if (!s) return;
+  const mobile = phone.matches;
+  const targeted = s.actions.filter(a => a.targets);
+  if (!targeted.some(a => a.targets.includes(selected))) selected = null;
+
+  $('players').replaceChildren(...s.players.map(p => {
+    const chosen = s.actions.some(a => a.chosen === p.id);
+    const can = targeted.some(a => a.targets.includes(p.id));
+    let cls = 'player';
+    if (!p.alive) cls += ' dead';
+    if (chosen) cls += ' chosen';
+    if (mobile && selected === p.id) cls += ' selected';
+    if (mobile && targeted.length && !can) cls += ' cant';
+    // Điện thoại: cả ô là một nút để chạm chọn. Máy tính: nút nằm cạnh tên.
+    const row = el(mobile ? 'button' : 'div', cls);
+    const info = el('div', 'info');
+    info.append(el('span', 'name', `${p.host ? '👑 ' : ''}${p.name}${p.id === s.you.id ? ' (bạn)' : ''}`));
+    const note = [p.role, p.votes ? `${p.votes} phiếu` : '', p.online ? '' : 'mất kết nối'].filter(Boolean).join(' · ');
+    if (note) info.append(el('small', '', note));
+    row.append(avatarNode(p.avatar), info);
+    if (mobile) {
+      row.onclick = () => { if (can) { selected = p.id; drawPlayers(); } };
+    } else {
+      for (const a of targeted) {
+        if (a.targets.includes(p.id)) row.append(button(a.label, () => act(a.type, p.id)));
+      }
+    }
+    return row;
+  }));
+
+  const extra = [];
+  if (mobile && selected) {
+    const name = s.players.find(p => p.id === selected).name;
+    for (const a of targeted) {
+      if (a.targets.includes(selected)) extra.push(button(`✔ ${a.label} ${name}`, () => act(a.type, selected)));
+    }
+  }
+  for (const a of s.actions) {
+    if (!a.targets) extra.push(button(a.label, () => act(a.type)));
+    else if (a.skip) extra.push(button(a.chosen === 'skip' ? `✓ ${a.skip}` : a.skip, () => act(a.type, 'skip')));
+  }
+  $('actions').replaceChildren(...extra);
+
+  // Thanh dưới trên điện thoại.
+  const turn = myTurn(s);
+  const count = s.phase === 'lobby' ? `${s.players.length}` : `${s.players.filter(p => p.alive).length}/${s.players.length}`;
+  $('sheetBtn').textContent = `👥 Người chơi ${count}${turn ? ' • Đến lượt bạn!' : ''}`;
+  $('sheetBtn').className = turn ? 'turn' : '';
+  const ready = s.actions.find(a => a.type === 'ready');
+  $('bar').replaceChildren($('sheetBtn'), ...(ready ? [button('✔ Sẵn sàng', () => act('ready'))] : []));
+
+  // Dòng nhắc việc cần làm.
+  const main = targeted[0];
+  const picked = main?.chosen && (main.chosen === 'skip' ? main.skip : s.players.find(p => p.id === main.chosen)?.name);
+  let hint = '';
+  if (s.phase === 'witch' && s.actions.length) hint = 'Phù thủy: dùng thuốc rồi bấm Xong';
+  else if (picked) hint = `Bạn đã chọn: ${picked}`;
+  else if (main) hint = HINTS[main.type] || '';
+  $('hint').textContent = hint;
+  $('hint').className = turn ? 'turn' : '';
+}
+phone.addEventListener('change', () => { setSheet(false); drawPlayers(); });
+$('sheetBtn').onclick = () => setSheet(true);
+$('closeSheet').onclick = $('shade').onclick = () => setSheet(false);
+
 function render(s) {
   state = s;
   $('login').hidden = true;
@@ -168,26 +345,15 @@ function render(s) {
   $('invite').hidden = s.phase !== 'lobby';
   $('leave').hidden = !idle;
 
-  $('players').replaceChildren(...s.players.map(p => {
-    const chosen = s.actions.some(a => a.chosen === p.id);
-    const row = el('div', `player${p.alive ? '' : ' dead'}${chosen ? ' chosen' : ''}`);
-    const info = el('div', 'info');
-    info.append(el('span', 'name', `${p.host ? '👑 ' : ''}${p.name}${p.id === s.you.id ? ' (bạn)' : ''}`));
-    const note = [p.role, p.votes ? `${p.votes} phiếu` : '', p.online ? '' : 'mất kết nối'].filter(Boolean).join(' · ');
-    if (note) info.append(el('small', '', note));
-    row.append(info);
-    for (const a of s.actions) {
-      if (a.targets?.includes(p.id)) row.append(button(a.label, () => cmd(a.type, { target: p.id })));
-    }
-    return row;
-  }));
-
-  const extra = [];
-  for (const a of s.actions) {
-    if (!a.targets) extra.push(button(a.label, () => cmd(a.type)));
-    else if (a.skip) extra.push(button(a.chosen === 'skip' ? `✓ ${a.skip}` : a.skip, () => cmd(a.type, { target: 'skip' })));
+  // Sang lượt mới: bỏ lựa chọn cũ, tự mở bảng một lần nếu cần thao tác.
+  const key = `${s.code}-${s.phase}-${s.day}`;
+  if (key !== turnKey) {
+    turnKey = key;
+    selected = null;
+    const typing = document.activeElement === $('text') && $('text').value.trim() !== '';
+    setSheet(myTurn(s) && !typing);
   }
-  $('actions').replaceChildren(...extra);
+  drawPlayers();
 
   // Chỉ thêm tin mới; ván mới (phòng chờ trống tin) thì xóa khung chat.
   if (!s.messages.length) $('log').replaceChildren();
@@ -199,6 +365,8 @@ function render(s) {
     const line = el('div', 'msg ' + (m.kind === 'dead' ? 'dead-msg' : m.kind));
     if (m.from) {
       const tag = m.kind === 'wolf' ? '[Sói] ' : m.kind === 'dead' ? '[Hồn ma] ' : '';
+      const sender = s.players.find(p => p.name === m.from);
+      if (sender) line.append(avatarNode(sender.avatar));
       line.append(el('b', '', `${tag}${m.from}: `));
     }
     line.append(m.text);
@@ -220,6 +388,7 @@ function tick() {
 }
 setInterval(tick, 500);
 
+drawPicker();
 $('create').onclick = () => enter('');
 $('join').onclick = () => $('code').value.trim() ? enter($('code').value) : toast('Hãy nhập mã phòng.');
 $('start').onclick = () => cmd('start');
