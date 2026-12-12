@@ -7,16 +7,18 @@ const SECONDS = { night: 45, witch: 30, day: 150, vote: 45, hunter: 25 };
 const MIN_PLAYERS = 6;
 const MAX_PLAYERS = 10;
 
+const BASE = ['seer', 'guard', 'witch', 'hunter', 'villager'];
 const ROLE_SETS = {
-  6: ['wolf', 'seer', 'guard', 'witch', 'hunter', 'villager'],
-  7: ['wolf', 'wolf', 'seer', 'guard', 'witch', 'hunter', 'villager'],
-  8: ['wolf', 'wolf', 'seer', 'guard', 'witch', 'hunter', 'villager', 'villager'],
-  9: ['wolf', 'wolf', 'seer', 'guard', 'guard', 'witch', 'hunter', 'villager', 'villager'],
-  10: ['wolf', 'wolf', 'seer', 'guard', 'guard', 'witch', 'hunter', 'villager', 'villager', 'villager'],
+  6: ['wolf', ...BASE],
+  7: ['wolf', 'wolf', ...BASE],
+  8: ['wolf', 'wolf', ...BASE, 'elder'],
+  9: ['wolf', 'wolf', ...BASE, 'elder', 'cupid'],
+  10: ['wolf', 'wolf', 'wolf', ...BASE, 'elder', 'cupid'],
 };
 const ROLE_NAMES = {
   wolf: 'Ma Sói', seer: 'Tiên tri', guard: 'Bảo vệ',
   witch: 'Phù thủy', hunter: 'Thợ săn', villager: 'Dân làng',
+  elder: 'Già làng', cupid: 'Thần tình yêu',
 };
 
 const AVATARS = ['🐶', '🐱', '🦊', '🐼', '🐸', '🐵', '🐯', '🐰', '🐻', '🐨', '🦁', '🐮'];
@@ -52,6 +54,7 @@ class Room {
 
   resetGame() {
     clearTimeout(this.timer);
+    this.players = this.players.filter(p => !p.kicked);
     this.phase = 'lobby';
     this.day = 0;
     this.deadline = null;
@@ -65,12 +68,34 @@ class Room {
     this.potions = { heal: true, poison: true };
     this.hunterId = null;
     this.afterHunter = null;
+    this.lovers = [];        // id hai người được ghép đôi
+    this.elderShield = true; // Già làng chịu được 1 lần cắn
+    this.powerless = false;  // true sau khi dân treo cổ Già làng
     for (const p of this.players) { p.role = null; p.alive = true; }
   }
 
   get(id) { return this.players.find(p => p.id === id); }
   alive() { return this.players.filter(p => p.alive); }
   aliveRole(role) { return this.alive().find(p => p.role === role); }
+  // Những người còn sống và còn dùng được kỹ năng của vai này.
+  skilled(role) { return this.powerless ? [] : this.alive().filter(p => p.role === role); }
+  partner(id) { return this.lovers.includes(id) ? this.lovers.find(x => x !== id) : null; }
+
+  // Cho một người chết, kéo theo người yêu. Trả về danh sách id vừa chết.
+  die(id) {
+    const p = this.get(id);
+    if (!p.alive) return [];
+    p.alive = false;
+    const other = this.partner(id);
+    if (!other || !this.get(other).alive) return [id];
+    this.get(other).alive = false;
+    this.record(`${this.get(other).name} chết theo người yêu`);
+    return [id, other];
+  }
+  heartbreak(ids) {
+    if (ids.length > 1) this.system(`💔 ${this.get(ids[1]).name} chết theo người yêu.`);
+  }
+
   wolves() { return this.alive().filter(p => p.role === 'wolf'); }
   names(ids) { return ids.map(id => this.get(id).name).join(', '); }
 
@@ -98,6 +123,49 @@ class Room {
     this.players = this.players.filter(x => x !== p);
     if (this.hostId === id) this.hostId = this.players[0]?.id ?? null;
     this.system(`${p.name} đã rời phòng.`);
+  }
+
+  // Chủ phòng kick: lúc chờ thì kick ai cũng được, giữa ván chỉ kick người mất kết nối.
+  canKick(host, x) {
+    if (host.id !== this.hostId || x === host || x.kicked) return false;
+    if (this.phase === 'lobby' || this.phase === 'over') return true;
+    return !x.online && (x.alive || x.id === this.hunterId);
+  }
+
+  kick(p) {
+    if (this.phase === 'lobby' || this.phase === 'over') {
+      this.players = this.players.filter(x => x !== p);
+      this.system(`${p.name} đã bị mời ra khỏi phòng.`);
+      return;
+    }
+    // Giữa ván: loại khỏi ván nhưng giữ tên trong danh sách. Không kéo người yêu chết theo.
+    p.kicked = true;
+    p.alive = false;
+    if (this.lovers.includes(p.id)) this.lovers = [];
+    delete this.votes[p.id];
+    for (const [voter, t] of Object.entries(this.votes)) if (t === p.id) delete this.votes[voter];
+    delete this.night.wolf?.[p.id];
+    for (const [w, t] of Object.entries(this.night.wolf || {})) if (t === p.id) delete this.night.wolf[w];
+    delete this.night.guards?.[p.id];
+    if (this.night.victim === p.id) this.night.victim = null;
+    this.record(`${p.name} bị loại do mất kết nối`);
+    this.system(`🚪 ${p.name} bị loại khỏi ván do mất kết nối.`);
+
+    if (this.hunterId === p.id) return this.shoot(null);
+    if (this.hunterId || this.checkWin()) return;
+    const all = done => this.alive().every(done);
+    if (this.phase === 'night') this.checkNightDone();
+    else if (this.phase === 'day' && all(x => this.ready.has(x.id))) this.startVote();
+    else if (this.phase === 'vote' && all(x => this.votes[x.id])) this.endVote();
+  }
+
+  // Chủ phòng rớt mạng thì giao quyền cho người đang online.
+  passHost() {
+    const next = this.players.find(p => p.online);
+    if (!next) return false;
+    this.hostId = next.id;
+    this.system(`👑 ${next.name} là chủ phòng mới.`);
+    return true;
   }
 
   // ---------- Chat ----------
@@ -167,9 +235,10 @@ class Room {
 
   checkNightDone() {
     const wolvesDone = this.wolves().every(w => this.night.wolf[w.id]);
-    const guardDone = this.alive().every(p => p.role !== 'guard' || this.night.guards[p.id]);
-    const seerDone = !this.aliveRole('seer') || this.night.seerDone;
-    if (wolvesDone && guardDone && seerDone) this.startWitch();
+    const guardDone = this.skilled('guard').every(p => this.night.guards[p.id]);
+    const seerDone = !this.skilled('seer').length || this.night.seerDone;
+    const cupidDone = this.day > 1 || !this.skilled('cupid').length || this.lovers.length === 2;
+    if (wolvesDone && guardDone && seerDone && cupidDone) this.startWitch();
   }
 
   startWitch() {
@@ -180,7 +249,9 @@ class Room {
     for (const [g, t] of Object.entries(this.night.guards)) this.record(`Bảo vệ ${this.get(g).name} che ${this.get(t).name}`);
     this.record(this.night.victim ? `Sói cắn ${this.get(this.night.victim).name}` : 'Sói không cắn ai');
 
-    const witch = this.aliveRole('witch');
+    // Nếu Thần tình yêu mới chọn được một người thì không ghép đôi.
+    if (this.lovers.length === 1) this.lovers = [];
+    const witch = this.skilled('witch')[0];
     const canAct = witch && (this.potions.heal || this.potions.poison);
     // Phù thủy đã chết/hết thuốc vẫn chờ một lúc để không bị lộ.
     this.setPhase('witch', this.endNight, canAct ? SECONDS.witch : 6 + randomInt(7));
@@ -188,11 +259,15 @@ class Room {
 
   endNight() {
     const { victim, guards, heal, poison } = this.night;
-    const dead = new Set();
-    if (victim && !Object.values(guards).includes(victim) && !heal) dead.add(victim);
-    if (poison) dead.add(poison);
-    const ids = shuffle([...dead]);
-    for (const id of ids) this.get(id).alive = false;
+    const hit = [];
+    if (victim && !Object.values(guards).includes(victim) && !heal) {
+      if (this.get(victim).role === 'elder' && this.elderShield) {
+        this.elderShield = false;
+        this.record(`Già làng ${this.get(victim).name} chịu được vết cắn`);
+      } else hit.push(victim);
+    }
+    if (poison) hit.push(poison);
+    const ids = shuffle(hit.flatMap(id => this.die(id)));
     this.record(ids.length ? `Chết: ${this.names(ids)}` : 'Không ai chết');
     this.system(ids.length ? `☀️ Trời sáng. Đêm qua đã chết: ${this.names(ids)}.` : '☀️ Trời sáng. Đêm qua không ai chết.');
     this.afterDeaths(ids, poison, this.startDay);
@@ -200,7 +275,7 @@ class Room {
 
   // Xử lý Thợ săn trước, rồi mới xét thắng thua.
   afterDeaths(ids, poisonedId, next) {
-    const hunter = ids.map(id => this.get(id)).find(p => p.role === 'hunter' && p.id !== poisonedId);
+    const hunter = ids.map(id => this.get(id)).find(p => p.role === 'hunter' && p.id !== poisonedId && !this.powerless);
     if (hunter && this.alive().length) {
       this.hunterId = hunter.id;
       this.afterHunter = next;
@@ -215,9 +290,10 @@ class Room {
     const hunter = this.get(this.hunterId);
     this.hunterId = null;
     if (targetId) {
-      this.get(targetId).alive = false;
+      const dead = this.die(targetId);
       this.record(`Thợ săn ${hunter.name} bắn ${this.get(targetId).name}`);
       this.system(`💥 ${hunter.name} đã bắn ${this.get(targetId).name}.`);
+      this.heartbreak(dead);
     } else {
       this.record(`Thợ săn ${hunter.name} không bắn ai`);
       this.system(`${hunter.name} không bắn ai.`);
@@ -256,11 +332,18 @@ class Room {
       this.startNight();
       return;
     }
-    this.get(top[0]).alive = false;
+    const hanged = this.get(top[0]);
     const count = Object.values(this.votes).filter(t => t === top[0]).length;
-    this.record(`Treo cổ ${this.get(top[0]).name} (${count} phiếu)`);
-    this.system(`⚰️ ${this.get(top[0]).name} bị treo cổ.`);
-    this.afterDeaths([top[0]], null, this.startNight);
+    this.record(`Treo cổ ${hanged.name} (${count} phiếu)`);
+    this.system(`⚰️ ${hanged.name} bị treo cổ.`);
+    const dead = this.die(hanged.id);
+    this.heartbreak(dead);
+    if (hanged.role === 'elder') {
+      this.powerless = true;
+      this.record('Dân treo cổ Già làng: phe dân mất kỹ năng');
+      this.system(`👴 ${hanged.name} là Già làng. Phe dân làng mất hết kỹ năng!`);
+    }
+    this.afterDeaths(dead, null, this.startNight);
   }
 
   checkWin() {
@@ -289,12 +372,17 @@ class Room {
     }
     if (!p.alive) return [];
     if (this.phase === 'vote') {
-      return [{ type: 'vote', label: 'Bỏ phiếu', targets: ids(others), skip: 'Bỏ qua', chosen: this.votes[p.id] }];
+      return [{ type: 'vote', label: 'Bỏ phiếu', targets: ids(others.filter(x => x.id !== this.partner(p.id))), skip: 'Bỏ qua', chosen: this.votes[p.id] }];
     }
     if (this.phase === 'day') {
       return this.ready.has(p.id) ? [] : [{ type: 'ready', label: 'Sẵn sàng bỏ phiếu' }];
     }
     if (this.phase === 'night') {
+      if (this.powerless && p.role !== 'wolf') return [];
+      if (p.role === 'cupid' && this.day === 1 && this.lovers.length < 2) {
+        const n = this.lovers.length + 1;
+        return [{ type: `love${n}`, label: `Ghép người ${n}`, targets: ids(alive.filter(x => !this.lovers.includes(x.id))) }];
+      }
       if (p.role === 'wolf') {
         return [{ type: 'bite', label: 'Cắn', targets: ids(alive.filter(x => x.role !== 'wolf')), chosen: this.night.wolf[p.id] }];
       }
@@ -305,7 +393,7 @@ class Room {
         return [{ type: 'see', label: 'Soi', targets: ids(others) }];
       }
     }
-    if (this.phase === 'witch' && p.role === 'witch' && !this.night.witchDone) {
+    if (this.phase === 'witch' && p.role === 'witch' && !this.night.witchDone && !this.powerless) {
       const list = [];
       if (this.potions.heal && this.night.victim) list.push({ type: 'heal', label: `Cứu ${this.get(this.night.victim).name}` });
       if (this.potions.poison) list.push({ type: 'poison', label: 'Đầu độc', targets: ids(others) });
@@ -333,6 +421,19 @@ class Room {
         this.ready.add(p.id);
         if (this.alive().every(x => this.ready.has(x.id))) this.startVote();
         break;
+      case 'love1':
+        this.lovers = [target];
+        break;
+      case 'love2': {
+        this.lovers.push(target);
+        const [a, b] = this.lovers.map(id => this.get(id));
+        this.record(`Thần tình yêu ghép ${a.name} và ${b.name}`);
+        if (p !== a && p !== b) this.system(`💘 Bạn đã ghép ${a.name} với ${b.name}.`, p.id);
+        this.system(`💘 Bạn được ghép đôi với ${b.name}. Một người chết thì người kia chết theo.`, a.id);
+        this.system(`💘 Bạn được ghép đôi với ${a.name}. Một người chết thì người kia chết theo.`, b.id);
+        this.checkNightDone();
+        break;
+      }
       case 'bite':
         this.night.wolf[p.id] = target;
         this.system(`${p.name} muốn cắn ${this.get(target).name}.`, 'wolf');
@@ -387,8 +488,11 @@ class Room {
         id: x.id,
         name: x.name,
         avatar: x.avatar,
+        love: this.lovers.includes(x.id) && (this.lovers.includes(p.id) || p.role === 'cupid'),
         alive: x.alive,
         online: x.online,
+        kicked: !!x.kicked,
+        canKick: this.canKick(p, x),
         host: x.id === this.hostId,
         role: x.role && (over || x === p || (p.role === 'wolf' && x.role === 'wolf')) ? ROLE_NAMES[x.role] : null,
         votes: this.phase === 'vote' ? Object.values(this.votes).filter(t => t === x.id).length : 0,

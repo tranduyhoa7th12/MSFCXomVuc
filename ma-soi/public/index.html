@@ -45,6 +45,7 @@
   form#say input { flex: 1; min-width: 0; }
   #toast { z-index: 4; position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #a33a3a; padding: 8px 14px; border-radius: 8px; }
   #role { padding: 2px 10px; }
+  .player button.kick { background: #7a2e38; padding: 3px 8px; font-size: 12px; }
   #modal { position: fixed; inset: 0; z-index: 3; background: #07080dee; display: flex; overflow-y: auto; padding: 16px; }
   #card { margin: auto; width: min(360px, 100%); background: #1d2130; border: 1px solid #3a3f55; border-radius: 16px; padding: 22px 18px; text-align: center; }
   #card h2 { margin: 6px 0; }
@@ -169,7 +170,11 @@ function connect() {
   lastMsg = 0;
   $('log').replaceChildren();
   source = new EventSource('/events?token=' + encodeURIComponent(token));
-  source.onmessage = e => render(JSON.parse(e.data));
+  source.onmessage = e => {
+    const data = JSON.parse(e.data);
+    if (data.kicked) { logout(); toast('Bạn đã bị chủ phòng mời ra.'); }
+    else render(data);
+  };
   source.onerror = () => {
     if (source.readyState === EventSource.CLOSED) logout();
     else toast('Mất kết nối, đang thử lại…');
@@ -254,7 +259,7 @@ $('photo').onchange = () => {
 
 // ---------- Danh sách người chơi ----------
 const phone = matchMedia('(max-width: 700px), (max-height: 500px)');
-const HINTS = { vote: 'Chọn người để treo cổ', bite: 'Chọn người để cắn', guard: 'Chọn người để bảo vệ', see: 'Chọn người để soi', shoot: 'Chọn người để bắn' };
+const HINTS = { love1: 'Chọn người thứ nhất để ghép đôi', love2: 'Chọn người thứ hai để ghép đôi', vote: 'Chọn người để treo cổ', bite: 'Chọn người để cắn', guard: 'Chọn người để bảo vệ', see: 'Chọn người để soi', shoot: 'Chọn người để bắn' };
 let selected = null, turnKey = null;
 
 // Còn việc phải làm (không tính nút "Sẵn sàng" lúc thảo luận).
@@ -272,7 +277,7 @@ async function act(type, target) {
   if (turnKey !== before) return;
   selected = null;
   // Phù thủy còn phải bấm "Xong", còn "Sẵn sàng" nằm ngoài bảng.
-  if (!['heal', 'poison', 'ready'].includes(type)) setSheet(false);
+  if (!['heal', 'poison', 'ready', 'love1'].includes(type)) setSheet(false);
   drawPlayers();
 }
 
@@ -292,10 +297,10 @@ function drawPlayers() {
     if (mobile && selected === p.id) cls += ' selected';
     if (mobile && targeted.length && !can) cls += ' cant';
     // Điện thoại: cả ô là một nút để chạm chọn. Máy tính: nút nằm cạnh tên.
-    const row = el(mobile ? 'button' : 'div', cls);
+    const row = el(mobile && !p.canKick ? 'button' : 'div', cls);
     const info = el('div', 'info');
-    info.append(el('span', 'name', `${p.host ? '👑 ' : ''}${p.name}${p.id === s.you.id ? ' (bạn)' : ''}`));
-    const note = [p.role, p.votes ? `${p.votes} phiếu` : '', p.online ? '' : 'mất kết nối'].filter(Boolean).join(' · ');
+    info.append(el('span', 'name', `${p.host ? '👑 ' : ''}${p.name}${p.id === s.you.id ? ' (bạn)' : ''}${p.love ? ' 💘' : ''}`));
+    const note = [p.role, p.votes ? `${p.votes} phiếu` : '', p.kicked ? 'đã bị loại' : p.online ? '' : 'mất kết nối'].filter(Boolean).join(' · ');
     if (note) info.append(el('small', '', note));
     row.append(avatarNode(p.avatar), info);
     if (mobile) {
@@ -304,6 +309,14 @@ function drawPlayers() {
       for (const a of targeted) {
         if (a.targets.includes(p.id)) row.append(button(a.label, () => act(a.type, p.id)));
       }
+    }
+    if (p.canKick) {
+      const kick = button('Kick', e => {
+        e.stopPropagation();
+        if (confirm(`Mời ${p.name} ra khỏi ${s.phase === 'lobby' || s.phase === 'over' ? 'phòng' : 'ván'}?`)) cmd('kick', { target: p.id });
+      });
+      kick.className = 'kick';
+      row.append(kick);
     }
     return row;
   }));
@@ -350,6 +363,8 @@ const ROLES = {
   'Bảo vệ': ['🛡️', 'Phe dân làng', 'Mỗi đêm che 1 người khỏi Sói cắn. Không che một người hai đêm liền.'],
   'Phù thủy': ['🧪', 'Phe dân làng', 'Có 1 bình cứu và 1 bình độc, mỗi bình dùng một lần.'],
   'Thợ săn': ['🏹', 'Phe dân làng', 'Khi chết được bắn theo 1 người, trừ khi bị đầu độc.'],
+  'Già làng': ['👴', 'Phe dân làng', 'Chịu được 1 lần Sói cắn. Nếu dân treo cổ bạn, phe dân mất hết kỹ năng.'],
+  'Thần tình yêu': ['💘', 'Phe dân làng', 'Đêm đầu ghép đôi 2 người (được chọn cả mình). Một người chết thì người kia chết theo.'],
   'Dân làng': ['🧑‍🌾', 'Phe dân làng', 'Không có kỹ năng. Thảo luận và bỏ phiếu để tìm ra Sói.'],
 };
 let modal = null; // 'role' | 'summary' | null

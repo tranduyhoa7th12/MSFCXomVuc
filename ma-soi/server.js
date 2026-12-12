@@ -71,6 +71,16 @@ function command({ token, type, target, text }) {
     if (!isHost || room.phase !== 'over') throw new Error('Chỉ chủ phòng được mở ván mới.');
     room.resetGame();
     room.messages = [];
+  } else if (type === 'kick') {
+    const other = room.get(target);
+    if (!other || !room.canKick(p, other)) throw new Error('Không thể kick người này.');
+    const res = streams.get(other.token);
+    streams.delete(other.token);
+    res?.end('data: {"kicked":true}\n\n');
+    clearTimeout(leaveTimers.get(other.token));
+    sessions.delete(other.token);
+    other.online = false;
+    room.kick(other);
   } else if (type === 'leave') {
     if (!['lobby', 'over'].includes(room.phase)) throw new Error('Không thể rời khi đang chơi.');
     room.removePlayer(p.id);
@@ -95,12 +105,14 @@ function events(req, res, token) {
   streams.set(token, res);
   clearTimeout(leaveTimers.get(token));
   p.online = true;
+  p.offlineAt = null;
   broadcast(s.room);
 
   req.on('close', () => {
     if (streams.get(token) !== res) return; // đã có kết nối mới thay thế
     streams.delete(token);
     p.online = false;
+    p.offlineAt = Date.now();
     broadcast(s.room);
     // Ở phòng chờ, mất kết nối quá 30 giây thì xóa khỏi phòng.
     leaveTimers.set(token, setTimeout(() => {
@@ -148,6 +160,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
+
+// Chủ phòng mất kết nối quá 30 giây thì chuyển quyền.
+setInterval(() => {
+  for (const room of rooms.values()) {
+    const host = room.get(room.hostId);
+    if (host && !host.online && Date.now() - (host.offlineAt || 0) > 30000 && room.passHost()) broadcast(room);
+  }
+}, 5000);
 
 // Giữ kết nối SSE sống và dọn phòng không còn ai trong 10 phút.
 setInterval(() => {
