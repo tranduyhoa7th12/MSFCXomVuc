@@ -1,10 +1,12 @@
 'use strict';
 // Toàn bộ luật chơi. Muốn đổi thời gian hoặc số vai thì sửa ở phần đầu file.
 const { randomInt, randomUUID } = require('crypto');
+const { TienLen, Phom } = require('./cards');
 
 const SPEED = Number(process.env.SPEED) || 1; // SPEED=10 để chạy nhanh khi test
 const SECONDS = { night: 45, witch: 30, day: 150, vote: 45, hunter: 25 };
-const MIN_PLAYERS = 6;
+const MIN_PLAYERS = 4; // 4 người: Tiến lên, 5 người: Phỏm, 6 người trở lên: Ma Sói
+const WOLF_MIN = 6;
 const MAX_PLAYERS = 10;
 
 const BASE = ['seer', 'guard', 'witch', 'hunter', 'villager'];
@@ -49,12 +51,17 @@ class Room {
     this.msgSeq = 0;
     this.gameNo = 0;
     this.timer = null;
+    this.scores = {};      // điểm tích lũy của game bài
+    this.lastWinner = null; // người thắng ván bài trước, được đánh trước
     this.resetGame();
   }
 
   resetGame() {
     clearTimeout(this.timer);
     this.players = this.players.filter(p => !p.kicked);
+    this.card = null;       // game bài đang chơi (Tiến lên hoặc Phỏm)
+    this.cardKind = null;
+    this.cardResult = null;
     this.phase = 'lobby';
     this.day = 0;
     this.deadline = null;
@@ -111,6 +118,7 @@ class Room {
     }
     const p = { id: randomUUID().slice(0, 8), token: randomUUID(), name, avatar: cleanAvatar(avatar), role: null, alive: true, online: false };
     this.players.push(p);
+    this.scores[p.id] = 0;
     this.hostId ||= p.id;
     this.system(`${name} đã vào phòng.`);
     return p;
@@ -121,6 +129,7 @@ class Room {
     const p = this.get(id);
     if (!p) return;
     this.players = this.players.filter(x => x !== p);
+    delete this.scores[id];
     if (this.hostId === id) this.hostId = this.players[0]?.id ?? null;
     this.system(`${p.name} đã rời phòng.`);
   }
@@ -135,7 +144,13 @@ class Room {
   kick(p) {
     if (this.phase === 'lobby' || this.phase === 'over') {
       this.players = this.players.filter(x => x !== p);
+      delete this.scores[p.id];
       this.system(`${p.name} đã bị mời ra khỏi phòng.`);
+      return;
+    }
+    if (this.card) { // game bài thiếu người thì không chơi tiếp được
+      p.kicked = true;
+      this.cancelCards(`${p.name} bị loại do mất kết nối, ván bài bị huỷ (không tính điểm).`);
       return;
     }
     // Giữa ván: loại khỏi ván nhưng giữ tên trong danh sách. Không kéo người yêu chết theo.
@@ -189,6 +204,7 @@ class Room {
   }
 
   chatChannel(p) {
+    if (this.phase === 'cards') return 'all';
     if (this.phase === 'lobby' || this.phase === 'over') return 'all';
     if (this.isGhost(p)) return 'dead';
     if (!p.alive) return null;
@@ -215,6 +231,7 @@ class Room {
     this.players = this.players.filter(p => p.online);
     const n = this.players.length;
     if (n < MIN_PLAYERS) throw new Error(`Cần ít nhất ${MIN_PLAYERS} người đang online.`);
+    if (n < WOLF_MIN) return this.startCards();
     this.resetGame();
     this.gameNo++;
     this.messages = [];
@@ -223,6 +240,68 @@ class Room {
     this.system(`Ván mới: ${n} người, trong đó có ${roles.filter(r => r === 'wolf').length} Ma Sói.`);
     for (const p of this.players) this.system(`Vai của bạn: ${ROLE_NAMES[p.role]}.`, p.id);
     this.startNight();
+  }
+
+  // ---------- Game bài: 4 người Tiến lên miền Nam, 5 người Phỏm ----------
+  startCards() {
+    this.resetGame();
+    this.gameNo++;
+    this.messages = [];
+    const ids = this.players.map(p => p.id);
+    const names = this.players.map(p => p.name);
+    const first = ids.includes(this.lastWinner) ? this.lastWinner : null;
+    this.card = ids.length === 4 ? new TienLen(ids, names, first) : new Phom(ids, names, first);
+    this.cardKind = this.card.kind;
+    if (this.card.kind === 'tienlen') {
+      this.system('🃏 Tiến lên miền Nam, 4 người. Ai hết bài trước thắng, người còn lại bị trừ theo số lá còn trên tay.');
+      this.system(first ? `${this.get(first).name} thắng ván trước nên đánh trước.` : `${this.get(this.card.turnId).name} giữ 3♠ nên đánh trước, phải đánh kèm 3♠.`);
+    } else {
+      this.system('🃏 Phỏm, 5 người. Mỗi lượt bốc một lá (hoặc ăn lá người trước vừa đánh nếu tạo được phỏm) rồi đánh một lá. Hết bài nọc thì hạ bài, ít điểm rác nhất thắng.');
+      this.system(`${this.get(this.card.turnId).name} đánh trước.`);
+    }
+    this.phase = 'cards';
+    this.armTurn();
+  }
+
+  // Mỗi lượt có đồng hồ; người mất kết nối chỉ được chờ vài giây rồi hệ thống đánh thay.
+  armTurn() {
+    clearTimeout(this.timer);
+    const cur = this.get(this.card.turnId);
+    const seconds = cur.online ? this.card.turnSeconds : 4;
+    const ms = (seconds * 1000) / SPEED;
+    this.deadline = Date.now() + ms;
+    this.timer = setTimeout(() => {
+      try { this.afterCards(this.card.auto()); }
+      catch (e) { this.cancelCards('Có lỗi khi đánh thay, ván bài bị huỷ.'); }
+      this.onChange();
+    }, ms);
+  }
+
+  afterCards(notes) {
+    for (const n of notes) this.system(n);
+    if (this.card.over) this.finishCards();
+    else this.armTurn();
+  }
+
+  finishCards() {
+    clearTimeout(this.timer);
+    this.phase = 'over';
+    this.deadline = null;
+    const r = this.card.result;
+    for (const [id, d] of Object.entries(r.deltas)) this.scores[id] = (this.scores[id] || 0) + d;
+    this.lastWinner = r.winnerId;
+    const hands = this.card.kind === 'tienlen'
+      ? this.card.ids.map((id, i) => ({ id, rest: this.card.hands[i] })) : r.hands;
+    this.cardResult = { title: r.title, lines: r.lines, winnerId: r.winnerId, deltas: r.deltas, hands };
+  }
+
+  cancelCards(reason) {
+    clearTimeout(this.timer);
+    if (this.card) this.card.over = true;
+    this.phase = 'over';
+    this.deadline = null;
+    this.cardResult = { title: 'Ván bài bị huỷ', lines: [reason], winnerId: null, deltas: {}, hands: [] };
+    this.system(`⚠️ ${reason}`);
   }
 
   startNight() {
@@ -364,6 +443,7 @@ class Room {
   // ---------- Hành động từ người chơi ----------
   // Danh sách hành động hợp lệ lúc này; dùng cho cả giao diện lẫn kiểm tra phía máy chủ.
   actions(p) {
+    if (this.card) return [];
     const ids = list => list.map(x => x.id);
     const alive = this.alive();
     const others = alive.filter(x => x !== p);
@@ -404,6 +484,12 @@ class Room {
   }
 
   act(p, type, target) {
+    if (this.card) {
+      const seat = this.card.seatOf(p.id);
+      if (seat < 0) throw new Error('Bạn không ở trong ván này.');
+      this.afterCards(this.card.act(seat, type, target));
+      return;
+    }
     const a = this.actions(p).find(x => x.type === type);
     if (!a) throw new Error('Hành động không hợp lệ.');
     if (a.targets && !a.targets.includes(target) && !(a.skip && target === 'skip')) {
@@ -481,13 +567,18 @@ class Room {
       secondsLeft: this.deadline && !(this.phase === 'witch' && !this.actions(p).length) ? Math.max(0, Math.round((this.deadline - Date.now()) / 1000)) : null,
       winner: this.winner,
       gameNo: this.gameNo,
-      summary: over ? { history: this.history, roles: this.finalRoles } : null,
+      kind: this.cardKind || (this.phase === 'lobby' ? null : 'wolf'),
+      plan: this.players.length >= WOLF_MIN ? 'wolf' : this.players.length === 5 ? 'phom' : this.players.length === 4 ? 'tienlen' : null,
+      card: this.card ? this.card.viewFor(this.card.seatOf(p.id)) : null,
+      cardResult: over ? this.cardResult : null,
+      summary: over && !this.card ? { history: this.history, roles: this.finalRoles } : null,
       minPlayers: MIN_PLAYERS,
       you: { id: p.id, role: p.role && ROLE_NAMES[p.role], alive: p.alive, host: p.id === this.hostId, channel: this.chatChannel(p) },
       players: this.players.map(x => ({
         id: x.id,
         name: x.name,
         avatar: x.avatar,
+        score: this.scores[x.id] || 0,
         love: this.lovers.includes(x.id) && (this.lovers.includes(p.id) || p.role === 'cupid'),
         alive: x.alive,
         online: x.online,

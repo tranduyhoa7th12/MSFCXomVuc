@@ -54,6 +54,42 @@
   #card .line { text-align: left; opacity: .75; overflow-wrap: anywhere; }
   #card table { width: 100%; border-top: 1px solid #3a3f55; margin-top: 12px; padding-top: 8px; text-align: left; }
   #card td:last-child { text-align: right; }
+  /* Game bài */
+  .pc { flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 42px; height: 60px; background: #f4f4f8; color: #14161f; border: 1px solid #888; border-radius: 6px; font-size: 16px; line-height: 1.05; cursor: pointer; user-select: none; transition: transform .1s; }
+  .pc b { font-weight: 700; }
+  .pc i { font-style: normal; }
+  .pc.red { color: #c62828; }
+  .pc.mini { width: 24px; height: 34px; font-size: 11px; border-radius: 4px; cursor: default; }
+  .pc.eaten { opacity: .35; }
+  .pc.sel { transform: translateY(-12px); box-shadow: 0 0 0 2px #f0b43c; }
+  .pc.hot { box-shadow: 0 0 0 3px #f0b43c; }
+  #table { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; max-height: 76%; border-bottom: 1px solid #2a2e40; }
+  #tableTop { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  #hand, #cardActions { flex: none; }
+  #seats { display: flex; flex-direction: column; gap: 3px; }
+  .seat .avt { width: 28px; height: 28px; font-size: 16px; }
+  .seat { display: flex; align-items: center; gap: 8px; padding: 2px 8px; border-radius: 10px; background: #1d2130; border: 2px solid transparent; flex-wrap: wrap; }
+  .seat.turn { border-color: #f0b43c; background: #3a3320; }
+  .seat .who { min-width: 96px; line-height: 1.2; overflow-wrap: anywhere; }
+  .seat small { display: block; opacity: .7; font-size: 12px; }
+  .seat .stuff { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
+  .seat .stuff > div { display: flex; gap: 1px; }
+  .seat .kick { background: #7a2e38; padding: 2px 8px; font-size: 12px; margin-left: auto; }
+  #center { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; text-align: center; padding: 2px 0; }
+  #center .row { display: flex; justify-content: center; gap: 4px; flex-wrap: wrap; }
+  #center .row .pc { cursor: default; }
+  #hand { display: flex; align-items: flex-end; padding: 16px 4px 2px; overflow-x: auto; min-height: 80px; }
+  #hand .grp { display: flex; margin-right: 12px; }
+  #hand .pc + .pc { margin-left: -16px; }
+  #cardActions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #cardActions:empty { display: none; }
+  #cardActions button { flex: 1; min-height: 42px; font-weight: 600; }
+  #cardActions button.go { background: #f0b43c; color: #1b1405; }
+  body.cards aside, body.cards #bar, body.cards #shade { display: none !important; }
+  body.cards main { min-height: 120px; }
+  #card .handrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 3px; text-align: left; margin-top: 6px; }
+  #card .handrow span.m { display: inline-flex; gap: 1px; margin-right: 6px; }
+  #card .handrow span.n { width: 100%; font-size: 13px; opacity: .8; }
   #card button { width: 100%; margin-top: 12px; min-height: 44px; }
   #hint { padding: 6px 12px; text-align: center; font-weight: 600; background: #1d2130; }
   #hint:empty { display: none; }
@@ -112,6 +148,11 @@
     </span>
   </header>
   <div id="hint"></div>
+  <div id="table" hidden>
+    <div id="tableTop"><div id="seats"></div><div id="center"></div></div>
+    <div id="hand"></div>
+    <div id="cardActions"></div>
+  </div>
   <main>
     <div id="shade"></div>
     <aside id="sheet">
@@ -136,7 +177,7 @@ const $ = id => document.getElementById(id);
 let token = sessionStorage.getItem('masoi');
 let source, state, deadline, lastMsg = 0;
 
-const PHASES = { lobby: 'Phòng chờ', night: '🌙 Đêm', witch: '🌙 Đêm', day: '☀️ Thảo luận', vote: '🗳️ Bỏ phiếu', hunter: '🏹 Thợ săn bắn', over: 'Kết thúc' };
+const PHASES = { cards: '🃏 Đang chơi', lobby: 'Phòng chờ', night: '🌙 Đêm', witch: '🌙 Đêm', day: '☀️ Thảo luận', vote: '🗳️ Bỏ phiếu', hunter: '🏹 Thợ săn bắn', over: 'Kết thúc' };
 
 function toast(text) {
   $('toast').textContent = text;
@@ -184,6 +225,7 @@ function connect() {
 function logout() {
   source?.close();
   sessionStorage.removeItem('masoi');
+  picked.clear();
   token = state = deadline = turnKey = selected = summaryShown = null;
   closeModal();
   setSheet(false);
@@ -349,8 +391,10 @@ function drawPlayers() {
   if (s.phase === 'witch' && s.actions.length) hint = 'Phù thủy: dùng thuốc rồi bấm Xong';
   else if (picked) hint = `Bạn đã chọn: ${picked}`;
   else if (main) hint = HINTS[main.type] || '';
-  $('hint').textContent = hint;
-  $('hint').className = turn ? 'turn' : '';
+  if (!s.card && s.phase !== 'lobby') {
+    $('hint').textContent = hint;
+    $('hint').className = turn ? 'turn' : '';
+  }
 }
 phone.addEventListener('change', () => { setSheet(false); drawPlayers(); });
 $('sheetBtn').onclick = () => setSheet(true);
@@ -418,6 +462,13 @@ function showSummary() {
 let summaryShown = null;
 function updateModal(s) {
   const game = `${s.code}-${s.gameNo}`;
+  if (isCardGame(s)) {
+    $('recap').hidden = s.phase !== 'over';
+    if (s.phase === 'over') {
+      if (summaryShown !== game) { summaryShown = game; showCardResult(); }
+    } else if (modal) closeModal();
+    return;
+  }
   $('recap').hidden = s.phase !== 'over';
   if (s.phase === 'over') {
     if (summaryShown !== game) { summaryShown = game; showSummary(); }
@@ -430,13 +481,184 @@ function updateModal(s) {
   }
 }
 $('role').onclick = showRole;
-$('recap').onclick = showSummary;
+$('recap').onclick = () => (state?.cardResult ? showCardResult() : showSummary());
+
+// ---------- Game bài: Tiến lên (4 người) và Phỏm (5 người) ----------
+const isCardGame = s => s.kind === 'tienlen' || s.kind === 'phom';
+const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
+const SUITS = ['♠', '♣', '♦', '♥'];
+const picked = new Set();
+
+function cardNode(id, cls = '') {
+  const c = el('span', `pc ${cls}${(id & 3) >= 2 ? ' red' : ''}`);
+  c.append(el('b', '', RANKS[id >> 2]), el('i', '', SUITS[id & 3]));
+  return c;
+}
+const cardLabel = id => RANKS[id >> 2] + SUITS[id & 3];
+
+function toggleCard(c, id) {
+  if (picked.has(id)) picked.delete(id);
+  else {
+    if (c.kind === 'phom' && c.stage === 'discard') picked.clear(); // đánh mỗi lần một lá
+    picked.add(id);
+  }
+  renderTable(state);
+}
+
+async function sendCards(type, withCards) {
+  const ok = await cmd(type, withCards ? { target: [...picked] } : {});
+  if (ok) picked.clear();
+  renderTable(state);
+}
+
+function renderTable(s) {
+  const c = s.card;
+  const me = s.you.id;
+  const byId = Object.fromEntries(s.players.map(p => [p.id, p]));
+  const over = s.phase === 'over';
+  const myTurn = !over && c.turnId === me;
+  const phom = c.kind === 'phom';
+  $('table').hidden = false;
+  for (const id of [...picked]) if (!c.hand.includes(id)) picked.delete(id);
+
+  // Chỗ ngồi
+  $('seats').replaceChildren(...c.seats.map(seat => {
+    const p = byId[seat.id];
+    const row = el('div', `seat${c.turnId === seat.id ? ' turn' : ''}`);
+    const who = el('div', 'who');
+    who.append(`${p.host ? '👑 ' : ''}${p.name}${seat.id === me ? ' (bạn)' : ''}`);
+    const notes = [`${p.score >= 0 ? '+' : ''}${p.score}đ`, `${seat.count} lá`];
+    if (seat.passed) notes.push('bỏ lượt');
+    if (phom) notes.push(`ăn ${seat.eaten}/${c.maxEat}`);
+    if (!p.online) notes.push('mất kết nối');
+    who.append(el('small', '', notes.join(' · ')));
+    row.append(avatarNode(p.avatar), who);
+    if (phom) {
+      const stuff = el('div', 'stuff');
+      for (const meld of seat.laid) {
+        const box = el('div');
+        meld.forEach(id => box.append(cardNode(id, 'mini')));
+        stuff.append(box);
+      }
+      const dis = el('div');
+      seat.discards.forEach(d => dis.append(cardNode(d.card, `mini${d.eaten ? ' eaten' : ''}`)));
+      stuff.append(dis);
+      row.append(stuff);
+    }
+    if (p.canKick) {
+      const k = button('✕ Kick', () => { if (confirm(`Mời ${p.name} ra khỏi ${over ? 'phòng' : 'ván'}?`)) cmd('kick', { target: p.id }); });
+      k.className = 'kick';
+      row.append(k);
+    }
+    return row;
+  }));
+
+  // Giữa bàn
+  const center = $('center');
+  if (!phom) {
+    if (c.last) {
+      const row = el('div', 'row');
+      c.last.cards.forEach(id => row.append(cardNode(id)));
+      center.replaceChildren(el('div', '', `${byId[c.last.by].name} đánh ${c.last.type}:`), row);
+    } else {
+      center.replaceChildren(el('div', '', over ? '' : myTurn ? 'Bạn đánh đầu vòng, đánh gì cũng được.' : 'Chờ người đánh đầu vòng.'));
+    }
+    if (c.mustThree && !over) center.append(el('div', '', 'Ván đầu: phải đánh kèm 3♠.'));
+  } else {
+    const parts = [el('div', '', `Nọc còn ${c.deckCount} lá`)];
+    if (c.last && c.stage === 'draw') {
+      const row = el('div', 'row');
+      row.append(cardNode(c.last.card, c.canEat ? 'hot' : ''));
+      parts.push(el('div', '', `${byId[c.last.by].name} vừa đánh${c.canEat ? ', bạn ăn được!' : ':'}`), row);
+    }
+    center.replaceChildren(...parts);
+  }
+
+  // Bài trên tay
+  const hand = $('hand');
+  const draw = id => {
+    const n = cardNode(id, picked.has(id) ? 'sel' : '');
+    n.onclick = () => toggleCard(c, id);
+    return n;
+  };
+  if (phom) {
+    const groups = [...c.groups, ...(c.rest.length ? [c.rest] : [])];
+    hand.replaceChildren(...groups.map(g => {
+      const box = el('div', 'grp');
+      g.forEach(id => box.append(draw(id)));
+      return box;
+    }));
+  } else {
+    hand.replaceChildren(...c.hand.map(draw));
+  }
+
+  // Nút bấm
+  const acts = [];
+  if (myTurn && !phom) {
+    const play = button(`Đánh${picked.size ? ` (${picked.size} lá)` : ''}`, () => (picked.size ? sendCards('play', true) : toast('Hãy chọn bài trước.')));
+    play.className = 'go';
+    acts.push(play, button('Bỏ lượt', () => (c.canPass ? sendCards('pass') : toast('Bạn đang đánh đầu vòng, không được bỏ lượt.'))));
+  }
+  if (myTurn && phom) {
+    if (c.stage === 'draw') {
+      const draw = button('Bốc bài', () => sendCards('draw'));
+      draw.className = 'go';
+      acts.push(draw);
+      if (c.canEat) acts.push(button(picked.size ? `Ăn với ${picked.size} lá đã chọn` : `Ăn ${cardLabel(c.last.card)}`, () => sendCards('eat', true)));
+    } else {
+      const d = button('Đánh lá đã chọn', () => (picked.size === 1 ? sendCards('discard', true) : toast('Hãy chạm vào 1 lá để đánh.')));
+      d.className = 'go';
+      acts.push(d);
+      if (c.canWin) acts.push(button('Ù!', () => sendCards('win')));
+    }
+  }
+  $('cardActions').replaceChildren(...acts);
+
+  // Dòng nhắc việc
+  const who = byId[c.turnId]?.name;
+  const hintText = over ? 'Ván đã kết thúc.'
+    : myTurn ? (phom ? (c.stage === 'draw' ? 'Đến lượt bạn: bốc bài hoặc ăn lá vừa đánh.' : 'Đến lượt bạn: chạm vào 1 lá rồi bấm Đánh.') : 'Đến lượt bạn!')
+    : `Chờ ${who}…`;
+  $('hint').textContent = hintText;
+  $('hint').className = myTurn ? 'turn' : '';
+}
+
+function showCardResult() {
+  const s = state;
+  const r = s?.cardResult;
+  if (!r) return;
+  const byId = Object.fromEntries(s.players.map(p => [p.id, p]));
+  const nodes = [el('h2', '', r.title), ...r.lines.map(l => el('div', 'line', l))];
+  for (const h of r.hands) {
+    const row = el('div', 'handrow');
+    row.append(el('span', 'n', byId[h.id]?.name || ''));
+    for (const meld of h.melds || []) {
+      const box = el('span', 'm');
+      meld.forEach(id => box.append(cardNode(id, 'mini')));
+      row.append(box);
+    }
+    (h.rest || []).forEach(id => row.append(cardNode(id, 'mini')));
+    if (h.left != null) row.append(` ${h.left} điểm`);
+    nodes.push(row);
+  }
+  const table = el('table');
+  for (const p of [...s.players].sort((a, b) => b.score - a.score)) {
+    const d = r.deltas[p.id];
+    const tr = el('tr');
+    tr.append(el('td', '', p.name), el('td', '', d == null ? '' : `${d >= 0 ? '+' : ''}${d}`), el('td', '', `${p.score} điểm`));
+    table.append(tr);
+  }
+  nodes.push(table);
+  if (s.you.host) nodes.push(button('Ván mới', () => cmd('again')));
+  nodes.push(button('Đóng', closeModal));
+  openModal('result', nodes);
+}
 
 function render(s) {
   state = s;
   $('login').hidden = true;
   $('game').hidden = false;
-  document.body.className = ['night', 'witch'].includes(s.phase) ? 'night' : '';
+  document.body.className = (['night', 'witch'].includes(s.phase) ? 'night' : '') + (isCardGame(s) ? ' cards' : '');
   deadline = s.secondsLeft == null ? null : Date.now() + s.secondsLeft * 1000;
   $('roomCode').textContent = s.code;
   tick();
@@ -462,6 +684,13 @@ function render(s) {
     setSheet(myTurn(s) && !typing);
   }
   drawPlayers();
+  if (isCardGame(s)) renderTable(s);
+  else $('table').hidden = true;
+  if (s.phase === 'lobby') {
+    const plan = { tienlen: `Hiện có ${s.players.length} người: sẽ chơi Tiến lên miền Nam.`, phom: 'Hiện có 5 người: sẽ chơi Phỏm.', wolf: `Hiện có ${s.players.length} người: sẽ chơi Ma Sói.` }[s.plan] || `Cần ít nhất ${s.minPlayers} người để bắt đầu (hiện có ${s.players.length}).`;
+    $('hint').className = '';
+    $('hint').textContent = `${plan} (4 người: Tiến lên · 5 người: Phỏm · 6–10 người: Ma Sói)`;
+  }
 
   // Chỉ thêm tin mới; ván mới (phòng chờ trống tin) thì xóa khung chat.
   if (!s.messages.length) $('log').replaceChildren();
@@ -489,10 +718,11 @@ function render(s) {
 
 function tick() {
   if (!state) return;
-  const left = deadline ? ` ${state.day} · còn ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))}s` : '';
+  const left = deadline ? `${state.phase === 'cards' ? '' : ' ' + state.day} · còn ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))}s` : '';
   // Đêm của Phù thủy hiển thị giống đêm thường; người khác không thấy đồng hồ để khỏi đoán vai.
   const hide = state.phase === 'witch' && !state.actions.length;
-  $('phase').textContent = PHASES[state.phase] + (hide ? ` ${state.day}` : left);
+  const name = state.kind === 'tienlen' ? '🃏 Tiến lên' : state.kind === 'phom' ? '🃏 Phỏm' : PHASES[state.phase];
+  $('phase').textContent = (state.kind && state.phase === 'over' ? 'Kết thúc' : name) + (hide ? ` ${state.day}` : left);
 }
 setInterval(tick, 500);
 
