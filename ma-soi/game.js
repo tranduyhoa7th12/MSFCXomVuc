@@ -1,11 +1,11 @@
 'use strict';
 // Toàn bộ luật chơi. Muốn đổi thời gian hoặc số vai thì sửa ở phần đầu file.
 const { randomInt, randomUUID } = require('crypto');
-const { TienLen, Phom } = require('./cards');
+const { TienLen, SamLoc } = require('./cards');
 
 const SPEED = Number(process.env.SPEED) || 1; // SPEED=10 để chạy nhanh khi test
 const SECONDS = { night: 45, witch: 30, day: 150, vote: 45, hunter: 25 };
-const MIN_PLAYERS = 4; // 4 người: Tiến lên, 5 người: Phỏm, 6 người trở lên: Ma Sói
+const MIN_PLAYERS = 4; // 4 người: Tiến lên, 5 người: Sâm lốc, 6 người trở lên: Ma Sói
 const WOLF_MIN = 6;
 const MAX_PLAYERS = 10;
 
@@ -59,7 +59,7 @@ class Room {
   resetGame() {
     clearTimeout(this.timer);
     this.players = this.players.filter(p => !p.kicked);
-    this.card = null;       // game bài đang chơi (Tiến lên hoặc Phỏm)
+    this.card = null;       // game bài đang chơi (Tiến lên hoặc Sâm lốc)
     this.cardKind = null;
     this.cardResult = null;
     this.phase = 'lobby';
@@ -242,7 +242,7 @@ class Room {
     this.startNight();
   }
 
-  // ---------- Game bài: 4 người Tiến lên miền Nam, 5 người Phỏm ----------
+  // ---------- Game bài: 4 người Tiến lên miền Nam, 5 người Sâm lốc ----------
   startCards() {
     this.resetGame();
     this.gameNo++;
@@ -250,14 +250,14 @@ class Room {
     const ids = this.players.map(p => p.id);
     const names = this.players.map(p => p.name);
     const first = ids.includes(this.lastWinner) ? this.lastWinner : null;
-    this.card = ids.length === 4 ? new TienLen(ids, names, first) : new Phom(ids, names, first);
+    this.card = ids.length === 4 ? new TienLen(ids, names, first) : new SamLoc(ids, names, first);
     this.cardKind = this.card.kind;
     if (this.card.kind === 'tienlen') {
       this.system('🃏 Tiến lên miền Nam, 4 người. Ai hết bài trước thắng, người còn lại bị trừ theo số lá còn trên tay.');
       this.system(first ? `${this.get(first).name} thắng ván trước nên đánh trước.` : `${this.get(this.card.turnId).name} giữ 3♠ nên đánh trước, phải đánh kèm 3♠.`);
     } else {
-      this.system('🃏 Phỏm, 5 người. Mỗi lượt bốc một lá (hoặc ăn lá người trước vừa đánh nếu tạo được phỏm) rồi đánh một lá. Hết bài nọc thì hạ bài, ít điểm rác nhất thắng.');
-      this.system(`${this.get(this.card.turnId).name} đánh trước.`);
+      this.system('🃏 Sâm lốc, 5 người, mỗi người 10 lá. Không so chất, chỉ tứ quý chặt được heo, và không được hết bài bằng quân 2 (thối 2).');
+      this.system(first ? `${this.get(first).name} thắng ván trước nên đánh trước.` : `${this.get(this.card.turnId).name} đánh trước.`);
     }
     this.phase = 'cards';
     this.armTurn();
@@ -290,8 +290,8 @@ class Room {
     const r = this.card.result;
     for (const [id, d] of Object.entries(r.deltas)) this.scores[id] = (this.scores[id] || 0) + d;
     this.lastWinner = r.winnerId;
-    const hands = this.card.kind === 'tienlen'
-      ? this.card.ids.map((id, i) => ({ id, rest: this.card.hands[i] })) : r.hands;
+    const hands = this.card.kind === 'phom'
+      ? r.hands : this.card.ids.map((id, i) => ({ id, rest: this.card.hands[i] }));
     this.cardResult = { title: r.title, lines: r.lines, winnerId: r.winnerId, deltas: r.deltas, hands };
   }
 
@@ -568,7 +568,7 @@ class Room {
       winner: this.winner,
       gameNo: this.gameNo,
       kind: this.cardKind || (this.phase === 'lobby' ? null : 'wolf'),
-      plan: this.players.length >= WOLF_MIN ? 'wolf' : this.players.length === 5 ? 'phom' : this.players.length === 4 ? 'tienlen' : null,
+      plan: this.players.length >= WOLF_MIN ? 'wolf' : this.players.length === 5 ? 'samloc' : this.players.length === 4 ? 'tienlen' : null,
       card: this.card ? this.card.viewFor(this.card.seatOf(p.id)) : null,
       cardResult: over ? this.cardResult : null,
       summary: over && !this.card ? { history: this.history, roles: this.finalRoles } : null,

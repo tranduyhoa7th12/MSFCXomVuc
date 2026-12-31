@@ -483,8 +483,8 @@ function updateModal(s) {
 $('role').onclick = showRole;
 $('recap').onclick = () => (state?.cardResult ? showCardResult() : showSummary());
 
-// ---------- Game bài: Tiến lên (4 người) và Phỏm (5 người) ----------
-const isCardGame = s => s.kind === 'tienlen' || s.kind === 'phom';
+// ---------- Game bài: Tiến lên (4 người) và Sâm lốc (5 người) ----------
+const isCardGame = s => ['tienlen', 'samloc', 'phom'].includes(s.kind);
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
 const SUITS = ['♠', '♣', '♦', '♥'];
 const picked = new Set();
@@ -564,6 +564,7 @@ function renderTable(s) {
       center.replaceChildren(el('div', '', over ? '' : myTurn ? 'Bạn đánh đầu vòng, đánh gì cũng được.' : 'Chờ người đánh đầu vòng.'));
     }
     if (c.mustThree && !over) center.append(el('div', '', 'Ván đầu: phải đánh kèm 3♠.'));
+    if (c.kind === 'samloc' && myTurn && c.hand.length && c.hand.every(id => id >> 2 === 12)) center.append(el('div', '', '⚠️ Bạn chỉ còn quân 2, đánh hết sẽ bị thối 2.'));
   } else {
     const parts = [el('div', '', `Nọc còn ${c.deckCount} lá`)];
     if (c.last && c.stage === 'draw') {
@@ -687,9 +688,9 @@ function render(s) {
   if (isCardGame(s)) renderTable(s);
   else $('table').hidden = true;
   if (s.phase === 'lobby') {
-    const plan = { tienlen: `Hiện có ${s.players.length} người: sẽ chơi Tiến lên miền Nam.`, phom: 'Hiện có 5 người: sẽ chơi Phỏm.', wolf: `Hiện có ${s.players.length} người: sẽ chơi Ma Sói.` }[s.plan] || `Cần ít nhất ${s.minPlayers} người để bắt đầu (hiện có ${s.players.length}).`;
+    const plan = { tienlen: `Hiện có ${s.players.length} người: sẽ chơi Tiến lên miền Nam.`, samloc: 'Hiện có 5 người: sẽ chơi Sâm lốc.', wolf: `Hiện có ${s.players.length} người: sẽ chơi Ma Sói.` }[s.plan] || `Cần ít nhất ${s.minPlayers} người để bắt đầu (hiện có ${s.players.length}).`;
     $('hint').className = '';
-    $('hint').textContent = `${plan} (4 người: Tiến lên · 5 người: Phỏm · 6–10 người: Ma Sói)`;
+    $('hint').textContent = `${plan} (4 người: Tiến lên · 5 người: Sâm lốc · 6–10 người: Ma Sói)`;
   }
 
   // Chỉ thêm tin mới; ván mới (phòng chờ trống tin) thì xóa khung chat.
@@ -721,7 +722,7 @@ function tick() {
   const left = deadline ? `${state.phase === 'cards' ? '' : ' ' + state.day} · còn ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))}s` : '';
   // Đêm của Phù thủy hiển thị giống đêm thường; người khác không thấy đồng hồ để khỏi đoán vai.
   const hide = state.phase === 'witch' && !state.actions.length;
-  const name = state.kind === 'tienlen' ? '🃏 Tiến lên' : state.kind === 'phom' ? '🃏 Phỏm' : PHASES[state.phase];
+  const name = state.kind === 'tienlen' ? '🃏 Tiến lên' : state.kind === 'samloc' ? '🃏 Sâm lốc' : state.kind === 'phom' ? '🃏 Phỏm' : PHASES[state.phase];
   $('phase').textContent = (state.kind && state.phase === 'over' ? 'Kết thúc' : name) + (hide ? ` ${state.day}` : left);
 }
 setInterval(tick, 500);

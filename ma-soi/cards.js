@@ -78,15 +78,16 @@ const TL_TYPE = { single: 'lẻ', pair: 'đôi', triple: 'sám', quad: 'tứ qu�
 
 class TienLen {
   // startId: người thắng ván trước (được đánh trước). Không có thì ai giữ 3♠ đánh trước và phải đánh kèm 3♠.
-  constructor(ids, names, startId) {
-    this.kind = 'tienlen';
+  constructor(ids, names, startId, opts = {}) {
+    this.kind = opts.kind || 'tienlen';
     this.ids = ids;
     this.names = names;
+    const size = opts.hand || 13;
     const deck = deal();
-    this.hands = ids.map((_, i) => deck.slice(i * 13, i * 13 + 13).sort((a, b) => a - b));
+    this.hands = ids.map((_, i) => deck.slice(i * size, i * size + size).sort((a, b) => a - b));
     const known = startId != null && ids.includes(startId);
-    this.turn = known ? ids.indexOf(startId) : this.hands.findIndex(h => h.includes(0));
-    this.mustThree = !known;
+    this.turn = known ? ids.indexOf(startId) : opts.randomStart ? randomInt(ids.length) : this.hands.findIndex(h => h.includes(0));
+    this.mustThree = !known && !opts.randomStart;
     this.last = null;      // { seat, cards, a }
     this.passed = new Set();
     this.played = ids.map(() => 0);
@@ -111,10 +112,10 @@ class TienLen {
     if (type !== 'play') throw new Error('Hành động không hợp lệ.');
     const hand = this.hands[seat];
     const cards = cleanCards(payload, hand);
-    const a = analyze(cards);
+    const a = this.analyzeCards(cards);
     if (!a) throw new Error('Bộ bài này không hợp lệ.');
     if (this.mustThree && !cards.includes(0)) throw new Error('Ván đầu phải đánh kèm 3♠.');
-    if (this.last && !beats(this.last.a, a)) {
+    if (this.last && !this.canBeat(this.last.a, a)) {
       throw new Error(this.last.a.type === a.type ? 'Bài của bạn chưa lớn hơn bài trên bàn.' : `Bài trên bàn là ${TL_TYPE[this.last.a.type]}, bạn cần đánh cùng loại.`);
     }
     const chop = this.last && a.type !== this.last.a.type;
@@ -122,11 +123,17 @@ class TienLen {
     this.hands[seat] = hand.filter(c => !cards.includes(c));
     this.played[seat]++;
     this.mustThree = false;
+    const prev = this.last;
     this.last = { seat, cards: [...cards].sort((x, y) => x - y), a };
-    if (!this.hands[seat].length) this.finish(seat, notes);
+    this.afterPlay(seat, a, prev, notes);
+    if (!this.hands[seat].length) this.finish(seat, notes, cards);
     else this.advance();
     return notes;
   }
+
+  analyzeCards(cards) { return analyze(cards); }
+  canBeat(prev, cur) { return beats(prev, cur); }
+  afterPlay() {}
 
   // Sang người kế tiếp chưa bỏ lượt; vòng mới khi mọi người khác đã bỏ.
   advance() {
@@ -170,16 +177,16 @@ class TienLen {
     const out = [];
     for (let m = 1; m < 1 << hand.length; m++) {
       const cards = hand.filter((_, i) => m & (1 << i));
-      const a = analyze(cards);
+      const a = this.analyzeCards(cards);
       if (!a || (this.mustThree && !cards.includes(0))) continue;
-      if (!this.last || beats(this.last.a, a)) out.push(cards);
+      if (!this.last || this.canBeat(this.last.a, a)) out.push(cards);
     }
     return out;
   }
 
   viewFor(seat) {
     return {
-      kind: 'tienlen',
+      kind: this.kind,
       seats: this.ids.map((id, i) => ({ id, count: this.hands[i].length, passed: this.passed.has(i) })),
       hand: seat >= 0 ? this.hands[seat] : [],
       turnId: this.over ? null : this.turnId,
@@ -191,7 +198,71 @@ class TienLen {
 }
 
 // =====================================================================
-// Phỏm (tá lả)
+// Sâm lốc (5 người, mỗi người 10 lá). Giống Tiến lên nhưng:
+// không so chất (cùng số thì không đè được), không có đôi thông, chỉ tứ quý mới chặt được heo,
+// và không được hết bài bằng quân 2 (thối 2).
+// =====================================================================
+class SamLoc extends TienLen {
+  constructor(ids, names, startId) {
+    super(ids, names, startId, { kind: 'samloc', hand: 10, randomStart: true });
+    this.extra = ids.map(() => 0); // tiền chặt trả ngay giữa ván
+    this.turnSeconds = 40;
+  }
+
+  analyzeCards(cards) {
+    const a = analyze(cards);
+    return a && a.type !== 'pairs' ? a : null;
+  }
+
+  canBeat(prev, cur) {
+    if (cur.type === prev.type && cur.len === prev.len) return tlRank(cur.high) > tlRank(prev.high);
+    return cur.type === 'quad' && prev.type === 'single' && tlRank(prev.high) === 12;
+  }
+
+  afterPlay(seat, a, prev, notes) {
+    if (!prev || a.type !== 'quad') return;
+    const heo = prev.a.type === 'single';
+    const fee = heo ? 15 : 10;
+    this.extra[prev.seat] -= fee;
+    this.extra[seat] += fee;
+    notes.push(`💰 ${this.names[prev.seat]} bị chặt ${heo ? 'heo' : 'tứ quý'}, trả ${this.names[seat]} ${fee} lá.`);
+  }
+
+  finish(winSeat, notes, cards) {
+    this.over = true;
+    const n = this.ids.length;
+    const deltas = {};
+    const lines = [];
+    const thoi = cards.some(c => tlRank(c) === 12); // hết bài bằng quân 2
+    if (thoi) {
+      this.ids.forEach((id, i) => { deltas[id] = i === winSeat ? -10 * (n - 1) : 10; });
+      lines.push(`${this.names[winSeat]} đánh quân 2 cuối cùng nên phải trả mỗi người 10 lá.`);
+    } else {
+      let total = 0;
+      this.ids.forEach((id, i) => {
+        if (i === winSeat) return;
+        const left = this.hands[i].length;
+        const twos = this.hands[i].filter(c => tlRank(c) === 12).length;
+        const cong = this.played[i] === 0;
+        const lose = (cong ? 15 : left) + 5 * twos;
+        total += lose;
+        deltas[id] = -lose;
+        lines.push(`${this.names[i]}: ${cong ? 'cóng (15 lá)' : `còn ${left} lá`}${twos ? `, thối ${twos} quân 2 (+${5 * twos})` : ''}, -${lose}`);
+      });
+      deltas[this.ids[winSeat]] = total;
+    }
+    this.ids.forEach((id, i) => {
+      if (this.extra[i]) { deltas[id] += this.extra[i]; lines.push(`${this.names[i]}: tiền chặt ${this.extra[i] > 0 ? '+' : ''}${this.extra[i]}`); }
+    });
+    const title = thoi ? `💥 ${this.names[winSeat]} thối 2!` : `🏆 ${this.names[winSeat]} thắng (+${deltas[this.ids[winSeat]]})`;
+    this.result = { winnerId: thoi ? null : this.ids[winSeat], deltas, lines, title };
+    notes.push(title);
+  }
+}
+
+// =====================================================================
+// Phỏm (tá lả) - hiện chưa dùng trong phòng chơi, giữ lại để bật lại khi cần
+
 // A thấp nhất (A=1 điểm ... K=13 điểm). Phỏm là 3-4 lá cùng hạng hoặc >=3 lá liên tiếp cùng chất (A chỉ đứng đầu: A-2-3).
 // =====================================================================
 const HAND = 9;        // số lá mỗi người, người đánh đầu có 10
@@ -442,4 +513,4 @@ class Phom {
   }
 }
 
-module.exports = { TienLen, Phom, analyze, beats, isMeld, bestArrangement, candidateMelds, label, pVal };
+module.exports = { TienLen, SamLoc, Phom, analyze, beats, isMeld, bestArrangement, candidateMelds, label, pVal };

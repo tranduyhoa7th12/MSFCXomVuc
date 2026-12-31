@@ -7,7 +7,7 @@ node server.js            # mở http://localhost:3000
 PORT=8080 node server.js  # đổi cổng
 ```
 
-Thử một mình: mở 4 tab (Tiến lên), 5 tab (Phỏm) hoặc 6 tab (Ma Sói), mỗi tab đặt một tên.
+Thử một mình: mở 4 tab (Tiến lên), 5 tab (Sâm lốc) hoặc 6 tab (Ma Sói), mỗi tab đặt một tên.
 
 **Avt:** chọn con vật có sẵn hoặc bấm 📷 để tải ảnh (tự thu nhỏ còn 64×64). Chọn trước khi vào phòng.
 
@@ -28,7 +28,7 @@ Chỉ chạy **một** tiến trình máy chủ. Dữ liệu nằm trong bộ nh
 | Số người | Game |
 |---|---|
 | 4 | Tiến lên miền Nam |
-| 5 | Phỏm |
+| 5 | Sâm lốc |
 | 6–10 | Ma Sói |
 
 Chủ phòng bấm Bắt đầu, hệ thống tự chọn game theo số người đang online. Điểm game bài cộng dồn qua các ván trong cùng phòng.
@@ -42,12 +42,14 @@ Chủ phòng bấm Bắt đầu, hệ thống tự chọn game theo số ngườ
 - Ván kết thúc khi có người hết bài. Mỗi người còn lại bị trừ theo số lá còn trên tay (cóng, tức chưa đánh lá nào, bị trừ gấp đôi), người thắng nhận tổng điểm đó.
 - Mỗi lượt 45 giây, quá giờ tự bỏ lượt (hoặc đánh lá nhỏ nhất nếu đang đánh đầu vòng).
 
-### Phỏm (5 người, mỗi người 9 lá, người đi đầu 10 lá)
-- Phỏm là 3-4 lá cùng hạng, hoặc từ 3 lá liên tiếp cùng chất (A chỉ đứng đầu: A-2-3, không có Q-K-A).
-- Mỗi lượt: bốc một lá nọc, hoặc ăn lá người ngồi ngay trước vừa đánh nếu ghép được phỏm với bài trên tay (phỏm ăn được mở ra bàn, mỗi người ăn tối đa 3 lá). Sau đó đánh một lá.
-- Ù: xếp hết bài thành phỏm sau khi bốc hoặc ăn thì bấm Ù, thắng ngay (+8, mỗi người còn lại -2).
-- Hết bài nọc (hoặc mọi người đã đánh đủ 4 lá) thì hạ bài: hệ thống tự xếp phỏm tốt nhất cho từng người, điểm rác là tổng điểm lá lẻ (A=1, ... J=11, Q=12, K=13). Ít điểm nhất thắng, xếp hạng được +4, +2, 0, -2, -4; bằng điểm thì chia đều.
-- Không có luật gửi bài và đền làng. Mỗi lượt 40 giây, quá giờ tự bốc rồi đánh lá bỏ đi đỡ thiệt nhất.
+### Sâm lốc (5 người, mỗi người 10 lá)
+- Thứ tự: 3 < 4 < ... < K < A < 2. **Không so chất**: cùng số thì không đè được.
+- Bộ bài: lẻ, đôi, sám, tứ quý, sảnh (từ 3 lá liên tiếp, không có 2). Không có đôi thông. Đánh cùng loại, cùng độ dài và lớn hơn.
+- Chỉ **tứ quý** mới chặt được: chặt 1 quân 2 lẻ hoặc chặt tứ quý nhỏ hơn. Người bị chặt trả ngay 15 lá (chặt heo) hoặc 10 lá (chặt tứ quý).
+- **Không được hết bài bằng quân 2** (thối 2): ai đánh quân 2 cuối cùng thì ván dừng và người đó trả mỗi người 10 lá.
+- Ván kết thúc khi có người hết bài. Mỗi người còn lại trả số lá còn trên tay (cóng, tức chưa đánh lá nào, trả 15 lá), cộng 5 lá cho mỗi quân 2 còn kẹt trên tay.
+- Người đánh đầu ván 1 là ngẫu nhiên, các ván sau là người thắng ván trước. Mỗi lượt 40 giây.
+- Chưa có báo sâm, ăn trắng, báo 1 và đền làng.
 
 ### Chung
 Người mất kết nối thì đến lượt chỉ chờ 4 giây rồi hệ thống đánh thay. Chủ phòng kick người mất kết nối giữa ván thì ván bài bị huỷ, không tính điểm.
@@ -75,7 +77,7 @@ Người mất kết nối thì đến lượt chỉ chờ 4 giây rồi hệ th
 - Sói thắng khi số Sói bằng hoặc nhiều hơn số người còn lại.
 
 ## Sửa ở đâu
-- `cards.js`: luật Tiến lên và Phỏm.
+- `cards.js`: luật Tiến lên và Sâm lốc (có sẵn cả Phỏm nhưng chưa dùng).
 - `game.js`: luật, thời gian (`SECONDS`), bộ vai (`ROLE_SETS`).
 - `server.js`: phòng và kết nối.
 - `public/index.html`: giao diện.
